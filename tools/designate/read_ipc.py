@@ -51,6 +51,24 @@ A_KEYCOUNT = 0x40001038                 # persisted key count
 A_SLOTS = 0x40001048                    # 8 slots x 8 bytes; byte0 = type 0x50..0x57
 TRACKKEY_TYPE_CANDIDATE = 0x55
 
+# The cluster's 0x23 address whitelist (firmware FUN_00027710, table at 0xd3e90):
+# addresses outside these [start, end] ranges are rejected with NRC 0x31. Checked
+# locally so a bad --addr does not drive a pointless session change + unlock on the
+# car before the read is refused.
+RMBA_WHITELIST = (
+    (0x00000000, 0x40000B4F),
+    (0x40001008, 0x400010E7),
+    (0x40001248, 0x4000126F),
+    (0x40001388, 0x4000139F),
+    (0x4000C000, 0xFFFFFFFF),
+)
+
+
+def in_whitelist(addr, length):
+    """True iff [addr, addr+length-1] lies wholly within one whitelist range."""
+    last = addr + max(length, 1) - 1
+    return any(lo <= addr and last <= hi for lo, hi in RMBA_WHITELIST)
+
 
 def rmba(dev, addr, length):
     """One ReadMemoryByAddress (0x23, ALFID 0x24). Returns the data bytes."""
@@ -70,7 +88,11 @@ def establish_read_access(dev, probe=PATS_BLOCK):
         except UdsError as e:
             print(f"[access] {step}: read refused ({e})")
             if step == "default":
-                start_session(dev)
+                try:
+                    start_session(dev)
+                except UdsError as e2:
+                    print(f"[access] could not enter extended session: {e2}")
+                    return False
             elif step == "extended":
                 try:
                     if security_access_generic(dev) is not True:
@@ -154,6 +176,13 @@ def main():
                     help="length for --addr (<=999)")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
+
+    if args.addr is not None:
+        if not 1 <= args.len <= 999:
+            ap.error("--len must be between 1 and 999")
+        if not in_whitelist(args.addr, args.len):
+            ap.error(f"0x{args.addr:08x}+{args.len} is outside the cluster's 0x23 "
+                     f"read whitelist; the cluster would reject it (NRC 0x31)")
 
     with OBDLink(args.port, args.baud, args.tx, args.rx, debug=args.debug) as dev:
         dev.init()

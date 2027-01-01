@@ -94,6 +94,9 @@ def security_access_generic(dev):
     # uds() returns the full response: [0x67, subfunction, seed...]. Strip both
     # the response SID and the subfunction echo to get the raw 3-byte seed.
     seed = dev.uds([SID_SECURITY, GENERIC_REQUEST])[2:]
+    if len(seed) < 3:
+        raise UdsError(f"generic requestSeed returned a short seed "
+                       f"({len(seed)} B, expected 3): {seed.hex()}")
     seed24 = int.from_bytes(seed[:3], "big")
     print(f"[security] generic seed = {seed[:3].hex()}")
     if seed24 == 0:
