@@ -194,7 +194,7 @@ store a per-car identity.
 |---|---|---|
 | 1 | CAN capture of one real IDS "designate track key" | A car being designated + VCM/VCM II or a J2534/CAN logger |
 | 2 | Confirm the target module (now leaning cluster) | Item 1, or the IPC (cluster) firmware |
-| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); **ISA identified = PowerPC VLE (MPC5xxx e200)** — disassemble the `14C026` app in Ghidra (`PowerPC:BE:32` + VLE, base `0x8000`, RAM `0x40000000`). No part number needed to read it |
+| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); **ISA = PowerPC VLE (MPC5xxx e200)**, disassembles in Ghidra (language `PowerPC:BE:64:VLE-32addr`, `vle` context = 1, base `0x8000`). No part number needed to read it |
 | 4 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged PCM `0x27` exchange |
 | 5 | Find what sets the PCM's `0x55` enablement flag (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
 
@@ -205,7 +205,7 @@ highest-value next step.
 
 ---
 
-## 8. Cluster (IPC) firmware — first pass
+## 8. Cluster (IPC) firmware
 
 The owner pulled the instrument-cluster strategy with FORScan. Two groups are on
 hand, kept under `IPC/` (VBFs are git-ignored, not committed):
@@ -224,95 +224,46 @@ Each group is three VBF parts (VBF v2.2, Volvo/Visteon tooling, `ecu_address =
 
 Facts established from the application block (`14C026`):
 
-- **Byte order: big-endian.** Scanning 32-bit words for values that fall in the
-  image's own address ranges gives **7331** in-range pointers big-endian vs
-  **896** little-endian — a decisive margin. Whatever the core, it stores
-  pointers big-endian.
+- **Byte order: big-endian.**
 - **Memory map:** internal flash at `0x00000000` (app `0x08000`–`0xFFFFF`), RAM
   at `0x40000000` (SBL `call = 0x40003600`), 16 MB external graphics ROM at
-  `0x80000000` (the `14C088` part).
+  `0x80000000` (the `14C088` part). Flash-at-`0x0` + SRAM-at-`0x40000000` is the
+  **MPC5xxx** memory map; the `0x80000000` window is its external bus (EBI).
 - The app holds the **complete MyKey/TracKey/PATS menu and logic** — strings
   include `Trackey`, `TracKey Active`, `Track Use Only`, `Track Apps`,
-  `Admin Key`, `Clear MyKey`, `Key Restricted`, in several languages. But a large
-  fraction of the 1 MB is **data** (multilanguage strings, gauge/config tables,
-  pointer tables), not code.
-- **CG vs CH differ in ~57 %** of bytes (575,278 / 1,015,808) — a broad revision
-  with shifted string tables, **not** a surgical change; the CG↔CH diff will not
-  by itself isolate the TracKey logic.
+  `Admin Key`, `Clear MyKey`, `Key Restricted`, in several languages. Roughly the
+  first ~600 KB (`0x08000`–`0xA0000`) is code; the rest is data (multilanguage
+  strings, gauge/config tables, pointer tables).
+- **CG vs CH differ in ~57 %** of bytes — a broad revision with shifted string
+  tables, **not** a surgical change; the CG↔CH diff will not by itself isolate the
+  TracKey logic.
 
 ### CPU: PowerPC VLE — NXP/Freescale MPC5xxx (Power Architecture e200 core), big-endian
 
-**Identified (2027-01-01).** The core runs the **PowerPC VLE** (Variable Length
-Encoding) instruction set — the code-dense PowerPC variant used by the automotive
-**MPC5xxx** family. The first-pass "V850" guess was wrong (the `0x8000`–`0x80FF`
-table is a synthetic 16-entry descriptor, `W0 = 0x7060E000+N`,
-`W1 = 0x78000000 + (0x100 − N·0x10)`, N = 1..16 — not vectors, not code), and a
-sweep of every readily-testable ISA ruled each out before VLE matched:
+The core runs the **PowerPC VLE** (Variable Length Encoding) instruction set — the
+code-dense PowerPC variant used by the automotive **MPC5xxx** family. Confirmed by
+disassembling the `14C026` app in Ghidra: it decodes cleanly as VLE (~184 K
+instructions, ~2,500 functions with well-formed prologues/epilogues and a coherent
+call graph) and the decompiler produces readable C.
 
-- **Not V850** (hand-built V850E decoder from binutils tables: the reset area and
-  sampled regions decode to nonsense; `jarl` targets are 1-per-target noise).
-- **Not ARM, not Thumb, not SH-2** (capstone, both endiannesses: prologue/return
-  signatures are near-zero, and `bl`/`bsr` call-target histograms show no
-  function clustering).
-- **Not STM32 / any ARM Cortex-M.** Four independent strikes: (a) every STM32 is
-  little-endian, but the image is big-endian; (b) the SBL executes at
-  `0x40003600`, which is the *peripheral* region on a Cortex-M (SRAM is at
-  `0x20000000`); (c) scanning the whole image for the Cortex-M reset-vector
-  signature (word 0 = SP in SRAM, word 1 = odd reset vector in flash, + ≥4 plausible
-  handlers) finds **zero** candidates in either endianness, and only ~0.4 % of
-  words even point into STM32 flash space (`0x08000000`+); (d) the Thumb-2 decode
-  is the ARM/Thumb test above, which already failed. The S550 community's "H503RB"
-  STM32 (§9) is a hobbyist bench tool that *talks to* a cluster over CAN, not the
-  cluster's own MCU.
-- **Not Fujitsu FR** — now positively ruled out, not merely unconfirmed, despite
-  the family fitting the profile (a big-endian Visteon reconfigurable-TFT cluster
-  MCU — FR81S / MB91F599-class). The FR function idiom is unmistakable: every
-  non-leaf function opens with `ST RP,@-R15` (`0x1781`) and ends with `RET`
-  (`0x9720`), so ~500 KB of FR code implies hundreds–thousands of each. The image
-  (big-endian) has **`RET` = 0, `ST RP,@-R15` = 0** — below the random-noise
-  baseline of ~7.8 per exact halfword. The 7297 halfwords in the `CALL label12`
-  range (`0xD0`–`0xD7xx`) are just byte-frequency noise: only **0.1 %** (6/7297)
-  of their targets land on any push/prologue, i.e. chance, and 0 `RET`s have a
-  preceding `LD @R15+,RP` epilogue. (`fr_test.py`.)
+**Reproducing the disassembly (Ghidra 12.x):**
 
-- **Not classic PowerPC (Book-E), M68k/ColdFire, or SuperH SH-2A/SH-4** (capstone,
-  big-endian): each one's once-per-function return/prologue opcode is at the noise
-  floor — PPC `blr`=0 / `mflr`=0 / `stwu`=0, M68k `rts`=1 / `link a6`=1, SH
-  `sts.l pr`=0 / `lds.l pr`=0. (`be_isa_test.py`.)
+- Analyzed image: the flattened CG application (`14C026-BG`), base `0x08000`,
+  1,015,808 bytes, SHA-256 `2cf2ba3bd076ed7abcda19511962472a05796d4db6fe6f29168e0f53dadff6c8`.
+- Language: **`PowerPC:BE:64:VLE-32addr`** (the VLE/EVX variant; 32-bit
+  addressing). Loader: raw Binary, base address `0x8000`.
+- **Set the `vle` context register = 1 over the whole image before disassembling**
+  — this language defaults to non-VLE PowerPC, which mis-decodes the image; `vle=1`
+  switches the decoder to VLE. (Without it, disassembly is garbage.)
+- Seed disassembly from the function entries (VLE `e_bl` call targets; the vast
+  majority begin with the `e_stwu r1,-X(r1)` = halfword `0x1821` prologue), then
+  let auto-analysis propagate.
+- Alternatives: GNU binutils `powerpc-eabivle-objdump -Mvle`, or IDA's PPC
+  processor with VLE. No physical chip part number is needed to read the code; it
+  would only pin the exact MPC5xxx variant (peripheral map).
 
-Those negatives plus three facts pointed at VLE, and the VLE decode then matched
-**decisively** (`vle_test.py`, `vle_cluster.py`, `vle_confirm.py`):
-
-- **Memory-map signature.** SRAM at `0x40000000` (where the SBL executes,
-  `call = 0x40003600`) with flash at `0x0` is the **MPC5xxx** map; the 16 MB
-  graphics ROM at `0x80000000` is an external-bus (EBI) window.
-- **Not packed.** A windowed entropy map (`entropy.py`) shows **0 %** of the image
-  ≥7.5 bits/byte (max 6.78); a contiguous **code-like region runs `0x8000`–`0xA0000`**
-  (~600 KB), then string/config tables. So the code is plaintext — an ISA, not a
-  compressed blob.
-- **VLE call graph is coherent.** Decoding `e_bl` (VLE 32-bit branch-and-link) in
-  the code region: **97.2 %** of targets land in-range and even-aligned; **2346**
-  distinct functions, a power-law call distribution (top target **463** calls;
-  60.5 % of calls hit the top 200 functions) — exactly a real call graph, and
-  nothing data noise produces.
-- **VLE prologue confirms entries.** **56.6 %** of those 2346 distinct targets
-  begin with the same halfword **`0x1821`** = VLE `e_stwu r1,-X(r1)`, the
-  stack-frame prologue (seen repeating as `1821 06C0…`, `1821 06D0…`). Random data
-  gives ~0.02 % for any single value.
-
-Contrast: FR's equivalent clustering test gave 0.1 % landing and max 6 hits; VLE
-gives 97.2 % in-range and max 463. Different universe.
-
-**Disassembly path is open — no physical part number needed.** PowerPC VLE is
-supported by **Ghidra** (language `PowerPC:BE:32:...:VLE`, e.g. an MPC5xxx/e200
-variant), by GNU binutils `powerpc-eabivle-objdump -Mvle`, and by IDA's PPC
-processor with VLE. Load the `14C026` app at base `0x8000`, big-endian, VLE, with
-RAM at `0x40000000` and the external window at `0x80000000`. The chip marking
-would now only pin the exact MPC5xxx variant (peripheral map), not gate reading
-the code.
-
-What this firmware can give, now that the ISA is known (PowerPC VLE) and it can
-be disassembled in Ghidra (highest value first):
+What this firmware can give, now that it disassembles in Ghidra (highest value
+first):
 
 1. **The cluster's SecurityAccess seed→key algorithm** — the hard-to-get piece
    for any emulation, and the main reason the firmware is worth the effort. (The
