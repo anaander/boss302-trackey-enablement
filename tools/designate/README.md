@@ -13,6 +13,9 @@ irreversible.
   from firmware `FUN_000785f0` (Ford incode/outcode). See "the gated level" below.
 - `trackey_designate.py` — the designation sequence (session → SecurityAccess →
   RoutineControl programming), with the irreversible step hard-gated.
+- `read_ipc.py` — **read-only** validation tool. Reads the PATS state over
+  ReadMemoryByAddress (`0x23`) and prints the secret, key count, and key-slot
+  types for the open items. See "Validating readback" below.
 
 Requires `pyserial` (`pip install pyserial`).
 
@@ -61,6 +64,27 @@ Options: `--tx`/`--rx` (default `0x720`/`0x728`), `--rid` (`0x716b` or `0x716c`)
 `--secret` (3-byte cluster NVM secret, to unlock the track-key level),
 `--crypto-validated` (arms the programming writes — only after you have the NVM
 secret, confirmed the gated key against a live pair, and understand the procedure).
+
+## Validating readback (`read_ipc.py`)
+Run this **before** anything that writes — it is the safe way to confirm the
+transcription against the real cluster, and it needs no capture:
+
+```
+python3 read_ipc.py --port /dev/tty.usbserial-XXXX --debug
+```
+
+The cluster supports ReadMemoryByAddress (`0x23`, ALFID `0x24`) and its read
+whitelist (firmware `FUN_00027710`) includes the range `0x40001008..0x400010e7`,
+which holds the entire PATS state block. `read_ipc.py` reads that block and
+prints: the 3-byte gated-level secret (`0x4000103c`+`0x40001024`) and the key it
+implies, the gate pair, the key count, and the 8 key-slot types (flagging the
+`0x55` track-key candidate). It escalates session/security only as far as needed
+(default → extended → generic unlock) and never writes; `0x3D`
+WriteMemoryByAddress is not even supported on this cluster.
+
+Two payoffs: (1) it recovers the per-car secret needed for `--secret`, and (2)
+reading a cluster that already has a designated track key shows which `0x50–0x57`
+slot type marks it — resolving the last open questions without IDS or a capture.
 
 ## Hardware / bus caveats — read first
 - **Confirm the bus.** The Boss is S197 (pre-central-gateway), so HS-CAN modules

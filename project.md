@@ -348,29 +348,42 @@ SecurityAccess `0x27` at the `0x55`-gated level (incode/outcode, needs the NVM
 secret) → RoutineControl `0x716b` start (enter programming) → present/cycle the
 key at the antenna (learned into a slot) → RoutineControl `0x716c` start (commit).
 
-Still open:
+Still open — and all three are now answerable by a **read-only** cluster read,
+no IDS or capture required (see the readback path below):
 
 1. **The track-key slot type** — which value in `0x50`–`0x57` marks the track (vs.
-   ordinary) key. Strong candidate `0x55` (the project-wide enablement value), but
-   the `0x40001048` table is NVM-pointer-written (no static write xref), so this is
-   unproven from code alone — confirm by reading a cluster with a designated track
-   key, or from a capture.
-2. **The exact `0x27` subfunction** for the gated level (mapped via the `0x96cb8`
-   table; confirm on the car — the requestSeed that returns `67 3B <3-byte>` and
-   sets the `0x55` state is it) and a live outcode/incode pair to validate
-   `FUN_000785f0`.
+   ordinary) key. Strong candidate `0x55`; resolved by reading the slot table of a
+   cluster that has a designated track key.
+2. **The gated-level secret** (and validating `FUN_000785f0`) — the 3 secret bytes
+   are directly readable (below), and the exact `0x27` subfunction is in the
+   `0x96cb8` table (confirm on the car: the requestSeed returning `67 3B <3-byte>`
+   that sets the `0x55` state).
 3. **The signal the cluster sends the PCM** once a track key is recognised (what
-   flips the PCM's `0x55`-flagged state at runtime).
+   flips the PCM's `0x55`-flagged state at runtime) — the PATS state is readable;
+   the broadcast frame itself still wants a passive capture.
+
+### ReadMemoryByAddress (`0x23`) — a read-only path to all of the above
+
+The cluster supports **`0x23` ReadMemoryByAddress** (ALFID `0x24` = 4-byte addr +
+2-byte len; handler `FUN_000275d0`) and **`0x22` ReadDataByIdentifier**; it does
+**not** support `0x3D` WriteMemoryByAddress. The `0x23` address whitelist
+(`FUN_00027710`, table at `0xd3e90`) includes `0x40001008`–`0x400010e7`, the whole
+PATS state block — so the secret (`0x4000103c`+`0x40001024`), the gate pair
+(`0x40001040`), the key count (`0x40001038`) and the 8-slot key table
+(`0x40001048`) are all **directly readable**. Reads are gated by a general
+session/security level (not the track-key one), reachable with an extended session
++ the generic `0x27` unlock. So reading the secret does not require already
+knowing it — the read-only tool recovers it.
 
 ### Designation framework (`tools/designate/`)
 
-A scaffold to drive this sequence over an OBDLink EX: `obdlink.py` (UDS-over-
-ISO-TP transport) and `trackey_designate.py` (session → SecurityAccess →
-RoutineControl challenge). Transport, the generic `0x27` unlock
-(`tools/pcm_seedkey.py`), and reading the `0x716b/c` 6-byte challenge are
-runnable; the `0x55`-gated key (`FUN_000785f0`) and the challenge response are
-explicit hooks, and the irreversible designation write is hard-gated behind a
-"validated against a capture" flag. See `tools/designate/README.md`.
+Over an OBDLink EX: `obdlink.py` (UDS-over-ISO-TP transport), `cluster_seedkey.py`
+(the gated-level incode/outcode key, `FUN_000785f0`), `trackey_designate.py`
+(session → SecurityAccess → RoutineControl programming; writes hard-gated), and
+**`read_ipc.py` (read-only)** which reads the PATS block over `0x23` and prints the
+secret/implied key, key count and slot types. The generic `0x27` unlock reuses
+`tools/pcm_seedkey.py`; the gated level needs the 3-byte NVM secret (`--secret`,
+which `read_ipc.py` recovers). See `tools/designate/README.md`.
 
 ---
 

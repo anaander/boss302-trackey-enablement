@@ -45,6 +45,11 @@ binaries and is not needed here.
   `[state, key_count,…]`. Keys counted in NVM table `0x40001048` (type `0x50–0x57`).
 - **Designation procedure:** session `0x10` → `0x27` gated unlock (with NVM secret)
   → `0x716b` enter programming → present/cycle key at antenna → `0x716c` commit.
+- **Read-only path to the open items:** cluster supports `0x23` ReadMemoryByAddress
+  (ALFID `0x24`; whitelist `FUN_00027710` covers `0x40001008–0x400010e7`); `0x3D`
+  write is unsupported. `read_ipc.py` reads the secret, key count and slot types —
+  recovering the NVM secret and (from a cluster with a track key) the track-key
+  slot type, without IDS or a capture.
 
 **Open (confirmation, not discovery)**
 1. Track-key slot type value in `0x50–0x57` (candidate `0x55`; `0x40001048` is
@@ -99,6 +104,8 @@ Documentation:
 - `project.md` — findings (§1–§6 PCM/strategy, §8 cluster firmware, §7 caution)
 - `tools/pcm_seedkey.py` — seed→key reference
 - `tools/ghidra/` — VLE disassembly toolchain + README
-- `tools/designate/` — OBDLink EX designation framework (scaffold; safety-gated)
+- `tools/designate/` — OBDLink EX tools: transport, gated-level key
+  (`cluster_seedkey.py`), designation (`trackey_designate.py`, writes gated), and
+  **`read_ipc.py`** (read-only PATS readback via `0x23`)
 - `AGENTS.md` — this file
 - `IPC/` — owner cluster dumps (git-ignored; not in the repo)
