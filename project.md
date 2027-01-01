@@ -194,7 +194,7 @@ store a per-car identity.
 |---|---|---|
 | 1 | CAN capture of one real IDS "designate track key" | A car being designated + VCM/VCM II or a J2534/CAN logger |
 | 2 | Confirm the target module (now leaning cluster) | Item 1, or the IPC (cluster) firmware |
-| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | A cluster dump |
+| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); blocked on identifying the MCU/ISA — need the main cluster IC's part number, then a matching disassembler |
 | 4 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged PCM `0x27` exchange |
 | 5 | Find what sets the PCM's `0x55` enablement flag (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
 
@@ -204,6 +204,82 @@ the cluster. A CAN capture (item 1) or a cluster dump (item 3) is now the
 highest-value next step.
 
 ---
+
+## 8. Cluster (IPC) firmware — first pass
+
+The owner pulled the instrument-cluster strategy with FORScan. Two groups are on
+hand, kept under `IPC/` (VBFs are git-ignored, not committed):
+
+- **`DR33-10849-CG`** — the version **currently installed** on the 2013 Boss 302.
+- **`DR33-10849-CH`** — an available **upgrade**, kept for comparison.
+
+Each group is three VBF parts (VBF v2.2, Volvo/Visteon tooling, `ecu_address =
+0x720`, `network = CAN_HS`):
+
+| Part | Type | Where | What |
+|---|---|---|---|
+| `14C025-AA` | Secondary Bootloader (SBL) | RAM, `call = 0x40003600` | flash driver; **identical in CG and CH** |
+| `14C026-BG` (CG) / `-BJ` (CH) | Executable | flash `0x08000`–`0xFFFFF` (~0xF8000) | **the cluster application — MyKey/TracKey/PATS logic lives here** |
+| `14C088-AE` (CG) / `-AF` (CH) | "EXTERNAL ROM DATA" | ext. flash `0x80000000`, 16 MB | display bitmaps/fonts/graphics — **set aside** |
+
+Facts established from the application block (`14C026`):
+
+- **Byte order: big-endian.** Scanning 32-bit words for values that fall in the
+  image's own address ranges gives **7331** in-range pointers big-endian vs
+  **896** little-endian — a decisive margin. Whatever the core, it stores
+  pointers big-endian.
+- **Memory map:** internal flash at `0x00000000` (app `0x08000`–`0xFFFFF`), RAM
+  at `0x40000000` (SBL `call = 0x40003600`), 16 MB external graphics ROM at
+  `0x80000000` (the `14C088` part).
+- The app holds the **complete MyKey/TracKey/PATS menu and logic** — strings
+  include `Trackey`, `TracKey Active`, `Track Use Only`, `Track Apps`,
+  `Admin Key`, `Clear MyKey`, `Key Restricted`, in several languages. But a large
+  fraction of the 1 MB is **data** (multilanguage strings, gauge/config tables,
+  pointer tables), not code.
+- **CG vs CH differ in ~57 %** of bytes (575,278 / 1,015,808) — a broad revision
+  with shifted string tables, **not** a surgical change; the CG↔CH diff will not
+  by itself isolate the TracKey logic.
+
+### CPU: not yet identified (the first-pass "V850" call was wrong)
+
+The initial guess from the 8-byte-stride table at the image base was **V850**.
+That is **disproven**. The table at `0x8000`–`0x80FF` is a synthetic 16-entry
+descriptor (`W0 = 0x7060E000+N`, `W1 = 0x78000000 + (0x100 − N·0x10)`, N = 1..16),
+not a vector table and not code. Disassembly/decode tests rule out every ISA
+tried:
+
+- **Not V850** (hand-built V850E decoder from binutils tables: the reset area and
+  sampled regions decode to nonsense; `jarl` targets are 1-per-target noise).
+- **Not ARM, not Thumb, not SH-2** (capstone, both endiannesses: prologue/return
+  signatures are near-zero, and `bl`/`bsr` call-target histograms show no
+  function clustering).
+- **Not confirmed Fujitsu FR** either, despite the family fitting the profile (a
+  big-endian Visteon reconfigurable-TFT cluster MCU — e.g. FR81S / MB91F599-class
+  — matches the memory map and the display-cluster use case). FR `CALL label12`
+  targets also show **no** call-graph clustering (max 6 hits; 360 of 12,029
+  targets hit more than once), and FR `RET`/push counts are ~0. The opcode
+  signatures of every candidate are **swamped by the image's large data content**,
+  so byte-frequency can't discriminate code from data here.
+
+**Blocker:** the exact MCU is unidentified, and no installed tool
+(capstone, the Apple LLVM objdump) decodes the likely candidates (V850 and FR are
+both absent from capstone). The cheapest unblock is the **physical part number of
+the main cluster IC** (usually printed on the board — a teardown photo or the
+chip marking), which names the ISA and lets the right disassembler be built or
+sourced. Ghidra supports V850 but not FR; IDA has a Fujitsu-FR module.
+
+What this firmware can give, once the ISA is known and it is disassembled
+(highest value first):
+
+1. **The cluster's SecurityAccess seed→key algorithm** — the hard-to-get piece
+   for any emulation, and the main reason the firmware is worth the effort. (The
+   cluster does **not** reuse the PCM's `0x27` constants — LFSR init `0x00C541A9`,
+   poly `0x00109028`, and the level tags/consts are all **absent** from this
+   image — so it has its own algorithm, recoverable only from here.)
+2. **The key-designation / PATS-learn routine** — which UDS service + payload
+   marks a transponder as the track key, and the stored record's format.
+3. **The signal the cluster sends the PCM** once a track key is recognised
+   (what flips the PCM's `0x55`-flagged state at runtime).
 
 ## 7. Caution
 
