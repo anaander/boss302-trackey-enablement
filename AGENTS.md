@@ -32,9 +32,15 @@ binaries and is not needed here.
 - **Cluster SecurityAccess recovered** (§8 "Cluster SecurityAccess"): UDS
   dispatcher `FUN_000143ae`; SID→index table `0x967b8` (`0x27`→service 6);
   descriptor table `0x96800`; handler records `0x968aa`. `0x27` → records
-  `0x0b–0x14`: requestSeed `FUN_00014bd2`, sendKey `FUN_00014c52`, five levels.
-  Generic level key = `FUN_0001603c` = the **same** Ford LFSR as the PCM
-  (`0xC541A9`/`0x109028`). TracKey-gated levels check a stored `0x55` (`'U'`) byte
+  `0x0b–0x14`: requestSeed `FUN_00014bd2`, sendKey `FUN_00014c52`, five levels
+  whose handler stubs (`0x14a64`+) load one of five selectors `{2,4,8,0x10,0x20}`.
+  **Reachable extended-session level = subfunction `0x03/0x04` → selector 4**
+  (stubs `0x14a70`/`0x14a76`): seed-gen `FUN_00083b5c`, key `FUN_00083cb0`→
+  `FUN_00083d52`, const5 table `0x96d38` **index 1** = `DF 3A 14 69 C2`. Selector 2
+  (`FUN_0001603c`, subfunction `0x01/0x02`, needs a non-extended session) shares
+  the identical LFSR/poly/permutation (`0xC541A9`/`0x109028`) but const5 index 0
+  = `42 A4 83 99 79`. Key math = `cluster_seedkey.generic_level_key` (default
+  const5 = index 1). TracKey-gated levels check a stored `0x55` (`'U'`) byte
   (`FUN_00079ab4`) and use transform `FUN_000785f0`.
 - **Gated (track-key) `0x27` level cracked — Ford incode/outcode** (`cluster_seedkey.py`):
   key = `FUN_000785f0`(3-byte NVM secret `0x4000103c[0]`,`[1]`, byte@`0x40001024`),
@@ -55,8 +61,9 @@ binaries and is not needed here.
 **Open questions**
 1. Track-key slot type value in `0x50–0x57` (candidate `0x55`; `0x40001048` is
    NVM-pointer-written, so confirm by reading a cluster with a track key).
-2. Exact `0x27` subfunction (via `0x96cb8`) + one live outcode/incode pair to
-   validate `FUN_000785f0`.
+2. ~~Exact `0x27` subfunction~~ RESOLVED: generic = subfunction `0x03/0x04`
+   (selector 4, const5 idx 1); see above. Still open: one live outcode/incode
+   pair to validate the **gated** `FUN_000785f0`.
 3. The runtime signal the cluster sends the PCM once a track key is recognised.
 
 **The decisive unblock is a CAN capture** of one real IDS "designate track key"

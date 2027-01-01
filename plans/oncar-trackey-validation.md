@@ -6,10 +6,18 @@
 Approved by the operator via the /plan approval question on 2027-01-01
 (worktree sessions declined; `plan-worktree.enabled=false`). Planning-only: this
 approval does not start execution, which is hardware-gated.
-Current: p1 not started
+Current: p1 in progress, paused for AM resume. Hardware up (OBDLink EX on
+`/dev/cu.usbserial-*`, cluster live). Transport fixed (ISO-TP reassembly; reads
+use ALFID 0x14). The generic read-unlock was the blocker: two live key attempts
+were rejected (NRC 0x35) until the handler was traced — subfunction 0x03/0x04 =
+selector 4 = `FUN_00083d52`, const5 index 1 (`df3a1469c2`), NOT the selector-2
+`FUN_0001603c`/index-0 constant first tried. Fix is wired into
+`cluster_seedkey.generic_level_key` and cross-checked offline over 200+ seeds.
+Remaining for p1: ONE live unlock attempt (seed changes per request; send one
+key, stop on rejection) then the PATS readback.
 Read: `plans/oncar-trackey-validation-p1.md`
-Next: acquire hardware (OBDLink EX + access to the owner's cluster), then
-cold-start with `/plan oncar-trackey-validation` and run Phase 1
+Next: resume with `/plan oncar-trackey-validation`; have the operator switch the
+ignition on, run `read_ipc.py` for the generic unlock + PATS readback
 Blockers: hardware access — OBDLink EX adapter and the owner's S197 cluster on a
 powered bench/vehicle; Phase 1 additionally needs a cluster that already has a
 designated track key to confirm the slot type. No phase can run until the adapter

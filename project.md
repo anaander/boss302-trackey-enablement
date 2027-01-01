@@ -274,14 +274,29 @@ negative-response builder: SID `0x7F`, NRCs `0x11/0x12/0x13/0x22/0x31`). Routing
   the level is carried as a bit selector (`se_li` 4 / 8 / 0x10 / 0x20 / default) in
   the 6-byte record thunks at `0x14a64`+.
 
-**Generic/default level key = `FUN_0001603c`.** A 24-bit Galois LFSR: init
-**`0xC541A9`** (loaded as bytes `a9 41 c5`), feedback polynomial **`0x109028`**
-(step tables at `0x97588`–`0x97594`), 64 bits processed LSB-first over the
-`[seed|tag]` message, output bit-permuted to 3 key bytes. **These are the same
-constants as the PCM** — `tools/pcm_seedkey.py` computes this level's key. (This
-corrects the earlier note claiming the cluster used different constants; the init
-and poly are present, just as split immediates + step tables rather than stored
-32-bit words, which a byte-search missed.)
+**Generic `0x27` level (24-bit Galois LFSR).** Two records share one LFSR core:
+init **`0xC541A9`** (bytes `a9 41 c5`), feedback polynomial **`0x109028`**, 64
+bits processed LSB-first over an 8-byte `[seed(3) | const5(5)]` message, the
+24-bit result packed by a cross-byte nibble permutation into 3 key bytes. The
+const5 table is at **`0x96d38`** (5 bytes/entry). The two records differ only in
+which selector — hence which const5 index and which code copy — they use:
+
+- **Selector 4 = UDS subfunction `0x03/0x04` — the level reachable in the
+  extended session.** Stubs `0x14a70`/`0x14a76`; seed-gen `FUN_00083b5c`, sendKey
+  `FUN_00083cb0` → key compute `FUN_00083d52` (poly step-tables at `0xD9538`).
+  **const5 index 1 = `DF 3A 14 69 C2`.**
+- **Selector 2 = subfunction `0x01/0x02`** (needs a non-extended session; returns
+  NRC `0x7E` in the extended session). Code `FUN_0001603c` (poly step-tables at
+  `0x97588`); **const5 index 0 = `42 A4 83 99 79`.**
+
+The init/poly equal the PCM's, but the message (`seed|const5`) and the nibble
+permutation differ from the PCM, so `tools/pcm_seedkey.py` does **not** compute
+this key. Use `cluster_seedkey.generic_level_key()` (default const5 = index 1).
+This corrects two earlier records: (a) that the cluster generic key equalled the
+PCM level-3 key — disproven live (NRC `0x35`); and (b) that the reachable level
+was `FUN_0001603c`/index 0 — it is `FUN_00083d52`/index 1 (the index-0 key was
+also rejected live). Cross-checked offline against an independent byte-wise model
+of `FUN_00083d52` over 200+ seeds; **live-on-car validation pending (AM session).**
 
 **The TracKey level (`0x55`-gated) is a Ford incode/outcode scheme, fully
 recovered.** `FUN_00079ab4` (level selector `0x10`) handles its sendKey; it gates
@@ -301,7 +316,7 @@ requires **reading the 3-byte secret from the cluster's NVM** (an EEPROM read/du
 — the algorithm is recovered; the secret is a per-car input. On a valid key the
 handler runs state resets (`FUN_000132e0`, `FUN_00083b44`) and sets cluster flags
 — the grant/designation path. (The generic levels still use random seeds +
-`FUN_0001603c`; only this gated level is the fixed-secret incode/outcode.)
+the shared LFSR; only this gated level is the fixed-secret incode/outcode.)
 
 ### Cluster RoutineControl (`0x31`) and the PATS key store
 
@@ -350,9 +365,9 @@ Open questions require independent evidence.
    unrelated slot metadata. Repeated numeric values in separate modules do
    not establish shared meaning.
 2. **The gated-level secret** (and validating `FUN_000785f0`) — the 3 secret bytes
-   are directly readable (below), and the exact `0x27` subfunction is in the
-   `0x96cb8` table (confirm on the car: the requestSeed returning `67 3B <3-byte>`
-   that sets the `0x55` state).
+   are directly readable (below). The generic read-unlock subfunction is resolved
+   (`0x03/0x04`, selector 4); the gated (`0x55`) level uses selector `0x10` and
+   still needs one live outcode/incode pair to validate `FUN_000785f0`.
 3. **Runtime mode selection** — The communication path and the PCM decision
    remain unknown. A cluster snapshot cannot establish either.
 
@@ -375,9 +390,13 @@ Over an OBDLink EX: `obdlink.py` (UDS-over-ISO-TP transport), `cluster_seedkey.p
 (the gated-level incode/outcode key, `FUN_000785f0`), `trackey_designate.py`
 (session → SecurityAccess → RoutineControl programming; writes hard-gated), and
 **`read_ipc.py` (read-only)** which reads the PATS block over `0x23` and prints the
-secret/implied key, key count and slot types. The generic `0x27` unlock reuses
-`tools/pcm_seedkey.py`; the gated level needs the 3-byte NVM secret (`--secret`,
-which `read_ipc.py` recovers). See `tools/designate/README.md`.
+secret/implied key, key count and slot types. The generic `0x27` unlock uses
+`cluster_seedkey.generic_level_key` (subfunction `0x03/0x04`, const5 index 1 —
+**not** `pcm_seedkey.py`, whose permutation differs); the gated level needs the
+3-byte NVM secret (`--secret`, which `read_ipc.py` recovers). Over the OBDLink EX
+the `0x23` reads use **ALFID `0x14`** (4-byte addr + 1-byte len, a single CAN
+frame); the adapter's ELM firmware rejects the 8-byte ALFID-`0x24` request as a
+multi-frame transmit. See `tools/designate/README.md`.
 
 ---
 

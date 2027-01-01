@@ -21,9 +21,12 @@ Requires `pyserial` (`pip install pyserial`).
 
 ## The sequence it drives (from `project.md` §8)
 1. **DiagnosticSessionControl** `0x10 03` — extended session.
-2. **SecurityAccess** `0x27`. The generic level (requestSeed `01` / sendKey `02`)
-   reuses the Ford 24-bit LFSR in `../pcm_seedkey.py` (init `0xC541A9`, poly
-   `0x109028`). The track-key level is `0x55`-gated and is a Ford **incode/outcode**
+2. **SecurityAccess** `0x27`. The generic read-unlock level is requestSeed `03` /
+   sendKey `04` (selector 4); its key comes from `cluster_seedkey.generic_level_key`
+   — the Ford 24-bit LFSR (init `0xC541A9`, poly `0x109028`) over `seed|const5`
+   with const5 index 1 = `df3a1469c2`, then a nibble permutation. (Not
+   `../pcm_seedkey.py`: same LFSR core, different message and permutation.) The
+   track-key level is `0x55`-gated and is a Ford **incode/outcode**
    scheme (see below): its key comes from a stored per-cluster secret, not the
    seed. Pass that secret with `--secret`.
 3. **RoutineControl** `0x31` on RID `0x716b`/`0x716c` — **not** a challenge-
@@ -57,7 +60,7 @@ the programming writes**.
 
 ## Running it
 ```
-python3 trackey_designate.py --port /dev/tty.usbserial-XXXX --debug \
+python3 trackey_designate.py --port /dev/cu.usbserial-XXXX --debug \
     [--secret AABBCC]
 ```
 The routine sequence is fixed. The former `--rid` option was ignored and has been removed.
@@ -73,10 +76,12 @@ Run this **before** anything that writes — it is the safe way to confirm the
 transcription against the real cluster, and it needs no capture:
 
 ```
-python3 read_ipc.py --port /dev/tty.usbserial-XXXX --debug
+python3 read_ipc.py --port /dev/cu.usbserial-XXXX --debug
 ```
 
-The cluster supports ReadMemoryByAddress (`0x23`, ALFID `0x24`) and its read
+The cluster supports ReadMemoryByAddress (`0x23`); `read_ipc.py` uses ALFID `0x14`
+(4-byte addr + 1-byte len, one CAN frame — the OBDLink EX's ELM firmware rejects
+the 8-byte ALFID-`0x24` request as a multi-frame transmit). Its read
 whitelist (firmware `FUN_00027710`) includes the range `0x40001008..0x400010e7`,
 which holds the entire PATS state block. `read_ipc.py` reads that block and
 prints: the 3-byte gated-level secret (`0x4000103c`+`0x40001024`) and the key it

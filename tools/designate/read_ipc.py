@@ -27,7 +27,7 @@ tool escalates automatically: default session -> extended session -> generic
 SecurityAccess unlock, retrying the read at each step and reporting what worked.
 
 Usage:
-    python3 read_ipc.py --port /dev/tty.usbserial-XXXX [--debug]
+    python3 read_ipc.py --port /dev/cu.usbserial-XXXX [--debug]
 Requires pyserial.
 """
 import argparse
@@ -41,7 +41,11 @@ from trackey_designate import (                 # noqa: E402
     start_session, security_access_generic)
 
 SID_RMBA = 0x23
-ALFID = 0x24                    # 4-byte address + 2-byte length
+# ALFID 0x14 = 4-byte address + 1-byte length. This keeps the request to 7 bytes
+# (one CAN frame); ALFID 0x24's 2-byte length makes it 8 bytes, which needs a
+# multi-frame ISO-TP transmit that the adapter's ELM-compat mode rejects ('?').
+# 1-byte length caps a single read at 255 B; read_block chunks well under that.
+ALFID = 0x14
 
 PATS_BLOCK = (0x40001008, 0xE0)         # the whole readable PATS state block (224 B)
 A_SECRET_PAIR = 0x4000103C              # secret bytes 0,1
@@ -71,10 +75,10 @@ def in_whitelist(addr, length):
 
 
 def rmba(dev, addr, length):
-    """One ReadMemoryByAddress (0x23, ALFID 0x24). Returns the data bytes."""
+    """One ReadMemoryByAddress (0x23, ALFID 0x14). Returns the data bytes."""
     req = [SID_RMBA, ALFID,
            (addr >> 24) & 0xFF, (addr >> 16) & 0xFF, (addr >> 8) & 0xFF, addr & 0xFF,
-           (length >> 8) & 0xFF, length & 0xFF]
+           length & 0xFF]
     return dev.uds(req)[1:]     # strip the 0x63 positive-response SID
 
 

@@ -137,31 +137,55 @@ class OBDLink:
     def _parse(self, text):
         """Pull the UDS payload out of the adapter's reply text.
 
-        With ATH1 each line is '<id> <hex bytes...>'. With ATCAF1 a multi-frame
-        message is already reassembled, but firmware may still print it across
-        several lines all carrying the response id -- concatenate their data.
-        Tolerates 'NO DATA', 'CAN ERROR', spaces/compact.
+        With ATH1 + ATCRA each response line is '<rx-id><frame bytes...>'. CAF1
+        handles ISO-TP flow control on the wire, but the raw frames -- including
+        the PCI byte -- are still displayed, so strip the CAN id and reassemble
+        the ISO-TP single/first/consecutive frames ourselves.
+        Tolerates 'NO DATA', 'CAN ERROR', '?', spaces/compact.
         """
-        out = bytearray()
+        frames = []
         rx = f"{self.rx:03X}"
         for line in text.upper().splitlines():
             line = line.strip().replace(" ", "")
-            if not line or any(x in line for x in
+            if not line or line == "?" or any(x in line for x in
                                ("NODATA", "ERROR", "BUFFERFULL", "STOPPED",
-                                "UNABLE", "SEARCHING", "?")):
+                                "UNABLE", "SEARCHING")):
                 continue
-            # drop a leading 3-hex-digit CAN id (the response header)
+            # drop the leading CAN id (ATH1; ATCRA restricts replies to rx)
             if line.startswith(rx):
                 line = line[len(rx):]
-            elif len(line) >= 3 and all(c in "0123456789ABCDEF" for c in line[:3]):
-                line = line[3:]
-            if len(line) % 2:
+            if not line or len(line) % 2:
                 continue
             try:
-                out += bytes.fromhex(line)
+                frames.append(bytes.fromhex(line))
             except ValueError:
                 continue
-        return bytes(out)
+        return self._isotp_reassemble(frames)
+
+    @staticmethod
+    def _isotp_reassemble(frames):
+        """Reassemble ISO-TP frames (PCI present) into the UDS payload."""
+        data = bytearray()
+        expected = None
+        for fr in frames:
+            if not fr:
+                continue
+            kind = fr[0] & 0xF0
+            if kind == 0x00:                       # single frame
+                n = fr[0] & 0x0F
+                return bytes(fr[1:1 + n])
+            elif kind == 0x10 and len(fr) >= 2:    # first frame
+                expected = ((fr[0] & 0x0F) << 8) | fr[1]
+                data += fr[2:]
+            elif kind == 0x20:                     # consecutive frame
+                data += fr[1:]
+            elif expected is None and not data:
+                # No recognisable PCI (e.g. an adapter that already stripped it
+                # on a single frame): treat the frame as the payload itself.
+                return bytes(fr)
+        if expected is not None:
+            return bytes(data[:expected])
+        return bytes(data)
 
     def close(self):
         try:

@@ -24,7 +24,7 @@ Out of the box (no --secret, disarmed) it establishes a session, unlocks the
 generic level, and PRINTS the steps it would take -- the safe default.
 
 Usage:
-    python3 trackey_designate.py --port /dev/tty.usbserial-XXXX \
+    python3 trackey_designate.py --port /dev/cu.usbserial-XXXX \
         [--secret AABBCC] [--crypto-validated] [--debug]
 
 The physical key to be designated must be in the ignition / at the cluster's
@@ -37,15 +37,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from obdlink import OBDLink, UdsError  # noqa: E402
 
-# Generic-level seed->key (shared Ford LFSR). Reused from the PCM tool.
-_PARENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, _PARENT)
-try:
-    from pcm_seedkey import seed_to_key as _generic_seed_to_key
-except Exception:
-    _generic_seed_to_key = None
-
-from cluster_seedkey import gated_level_key  # noqa: E402  (0x55-gated level)
+# Cluster SecurityAccess key math. The generic level shares the PCM's LFSR core
+# but uses its own message constant + final permutation (validated on-car); see
+# cluster_seedkey.generic_level_key. The 0x55-gated level is gated_level_key.
+from cluster_seedkey import gated_level_key, generic_level_key  # noqa: E402
 
 # ---- UDS service / subfunction constants (from project.md §8) -------------
 SID_SESSION = 0x10
@@ -60,7 +55,11 @@ ROUTINE_START = 0x01
 ROUTINE_RESULTS = 0x03
 
 # SecurityAccess levels. requestSeed = odd subfunction, sendKey = even.
-GENERIC_REQUEST, GENERIC_SEND = 0x01, 0x02
+# Generic level confirmed on-car: requestSeed 0x03 returns a 3-byte seed in the
+# extended session; it maps to Ford "level 3" in pcm_seedkey (tag 0x44000000,
+# const 0x45444F49, the shared 24-bit LFSR). (0x01 exists only in another
+# session; 0x05-0x13 are subFunctionNotSupported.)
+GENERIC_REQUEST, GENERIC_SEND = 0x03, 0x04
 # The 0x55-gated (track-key) level: its UDS subfunction pair is selected via the
 # firmware match table at 0x96cb8. These defaults are a starting point; confirm
 # the exact pair on the car -- the requestSeed that answers `67 3B <3-byte seed>`
@@ -88,23 +87,20 @@ def start_session(dev):
 
 def security_access_generic(dev):
     """Unlock the generic level (runnable, validates the transport end-to-end)."""
-    if _generic_seed_to_key is None:
-        print("[security] generic seed->key tool unavailable; skipping unlock")
-        return False
     # uds() returns the full response: [0x67, subfunction, seed...]. Strip both
     # the response SID and the subfunction echo to get the raw 3-byte seed.
     seed = dev.uds([SID_SECURITY, GENERIC_REQUEST])[2:]
     if len(seed) < 3:
         raise UdsError(f"generic requestSeed returned a short seed "
                        f"({len(seed)} B, expected 3): {seed.hex()}")
-    seed24 = int.from_bytes(seed[:3], "big")
-    print(f"[security] generic seed = {seed[:3].hex()}")
-    if seed24 == 0:
+    seed3 = seed[:3]
+    print(f"[security] generic seed = {seed3.hex()}")
+    if not any(seed3):
         print("[security] already unlocked")
         return True
-    key = _generic_seed_to_key(seed24, level=3) & 0xFFFFFF
-    dev.uds([SID_SECURITY, GENERIC_SEND] + list(key.to_bytes(3, "big")))
-    print(f"[security] generic unlock OK (key {key:06x})")
+    key = generic_level_key(seed3)     # cluster LFSR + const5 + permutation
+    dev.uds([SID_SECURITY, GENERIC_SEND] + list(key))
+    print(f"[security] generic unlock OK (key {key.hex()})")
     return True
 
 
