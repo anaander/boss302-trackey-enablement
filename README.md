@@ -29,7 +29,9 @@ IDS SecurityAccess exchange before relying on it.
 
 ## Status
 
-The PCM's UDS + SecurityAccess stack and a hash-bound 128-byte NVM record are
-mapped. Whether the track-key designation is stored in the PCM or the
-instrument cluster is **not yet proven** — a CAN capture of a real designation,
-or the cluster firmware, would settle it.
+The PCM's UDS + SecurityAccess stack and write services are mapped, and the
+`0x27` seed/key is transcribed. The PCM's hash-bound NVM byte is a fixed
+enablement flag, not a per-car key value, and `0x3D` writes are RAM-only — so
+the **per-car track-key identity most likely lives in the instrument cluster
+(PATS master)**, not the PCM. Not yet proven: a CAN capture of a real
+designation, or a cluster dump, would settle the target module and the command.

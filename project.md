@@ -70,16 +70,29 @@ behind SecurityAccess.
 - **`0x3D` WriteMemoryByAddress** — requires the extended level. Request format:
   ALFID `0x24` (4-byte address, 2-byte size), size high byte 0, size `1..0x28`
   (≤ 40 bytes), total length = size + 8. Calls the memory-write worker at
-  `0x59644`. This is a direct write to an arbitrary address.
+  `0x59644`, which restricts the target to **`0x40000000`–`0x40011FFF` (RAM
+  only)** — so a `0x3D` write is volatile and cannot persist by itself.
 
-### The key record is not written by PCM code
-Channel 2 (the hash-bound 128-byte key record) is **read-only from the PCM
-application's side** — the firmware reads and shadow-checks it but never issues
-a write to it with a literal channel. Combined with the presence of `0x3D`
-WriteMemoryByAddress, this means the designation is almost certainly written
-**externally by IDS** — a direct memory/EEPROM write (or an `0x2F`/`0x31`
-operation) — rather than produced by PCM-internal logic that could be reversed
-into a single fixed command. (Or it is written to the cluster; see §3 end.)
+### The hash-bound byte is a fixed flag, not a per-car key ID
+Earlier this block was read as the likely store for the track key's identity.
+The hash evidence rules that out. The calibration's GOST hash only validates
+when channel-2 byte 7 = `0x55`, so **every car running this calibration must
+have `0x55` there** — the two-car match proved the calibration is identical
+across cars, so this byte cannot be a per-car value. It is a fixed
+**mode/enablement flag** the calibration is cryptographically bound to (plausibly
+"TracKey calibration present / security state"), not the transponder identity.
+The per-car track-key identity is therefore stored elsewhere — most likely the
+**instrument cluster (PATS master)**.
+
+### The key record is not written by PCM code; `0x3D` is RAM-only
+Channel 2 is **read-only from the PCM application's side** — the firmware reads
+and shadow-checks it but never writes it with a literal channel. And `0x3D`
+WriteMemoryByAddress validates its target to **`0x40000000`–`0x40011FFF` only**
+(worker `0x59644`): that is RAM, so a `0x3D` write is **volatile** and cannot by
+itself persist a designation to EEPROM. So neither a `0x3D` RAM poke nor any
+PCM-internal logic stores a persistent per-car designation that could be
+reversed into a fixed command. This points the per-car identity at the cluster,
+with the PCM side being the fixed `0x55` enablement flag.
 
 ### SecurityAccess (0x27) seed → key
 - Levels: requestSeed `0x03/0x05/0x39/0x3B`, sendKey `0x04/0x06/0x3A/0x3C`.
@@ -106,18 +119,19 @@ length, dest)`. Records are 12-byte entries in a table at `0x4001xxxx`.
 | 1 | 512 B | reflash-detection record (the `0x102A0`/`0x102A2` copies; item 2a of the other project) |
 | 2 | 128 B | **dedicated block**, kept with a redundant shadow copy and byte-by-byte integrity repair (`0xBB8F0`+). **Byte 7 (= `0x55` in 5BA) is bound into the TracKey calibration's GOST hash.** |
 
-Channel 2's profile — small, redundantly stored, hash-bound — is exactly what a
-security/key designation record looks like. The PCM clearly has the machinery to
-hold such a designation locally.
+Channel 2 is small, redundantly stored and hash-bound — but byte 7 is a fixed
+`0x55` flag (above), so the block is enablement/security state, not the per-car
+key store.
 
-### Where the designation lives — not yet proven
-- The PCM has the full UDS + SecurityAccess + IO/Routine machinery and a
-  hash-bound 128-byte record, so it *can* hold the designation.
-- The PCM image alone cannot show whether IDS writes the PCM or the cluster:
-  the target module is set by the UDS addressing in the frames, visible only in
-  a CAN capture or in the cluster firmware (not on hand).
-- Standard S197 PATS gives the PCM only valid/invalid, not key identity, so it
-  is genuinely open whether Ford added key identity to the PCM here.
+### Where the designation lives — leans cluster-side
+- The hash-bound PCM byte is a fixed flag, not a per-car value, and the PCM has
+  no persistent-write path to it that could encode a per-car identity (above).
+- Standard S197 PATS gives the PCM only valid/invalid, not key identity, which
+  already fits the PCM holding only an enablement flag.
+- So the per-car track-key identity most likely lives in the **instrument
+  cluster (PATS master)**. Not yet proven: the target module is set by the UDS
+  addressing in the frames, visible only in a CAN capture or in the cluster
+  firmware (not on hand).
 
 ---
 
@@ -155,18 +169,16 @@ combining three sources. None alone is sufficient; together they are decisive.
    to the handler here: confirm the security level used, the address/DID/RID
    semantics, and the payload fields. This turns one captured example into a
    repeatable command (e.g. compute the key for any seed, vary the payload).
-   Remaining firmware work that narrows it before a log exists:
-   - resolve channel 2's EEPROM/RAM backing address (the likely `0x3D` target);
-   - check whether a `0x22`/`0x2E` DID maps to the channel-2 block;
-   - read the `0x3D` address-range validation (`0x59644`) for the allowed region.
 3. **Replay test (confirmation).** With the seed/key in hand, re-issue the
-   captured sequence with a fresh seed and confirm the PCM accepts it and the
-   designation takes. Do this only on a vehicle the owner controls, with a
-   restore path.
+   captured sequence with a fresh seed and confirm the target module accepts it
+   and the designation takes. Do this only on a vehicle the owner controls, with
+   a restore path.
 
-Most likely command shape, to be confirmed by a log: `0x10` → `0x27` (extended
-level) → `0x3D` WriteMemoryByAddress of ≤ 40 bytes to the channel-2 region (or a
-`0x2F`/`0x31` operation that learns the key internally).
+Because the per-car identity most likely lives in the cluster (§3), the log's
+first job is to confirm the target module. If it is the cluster, the PCM
+seed/key here does not apply and the cluster's own security algorithm is needed.
+If any PCM write is involved, expect it to set the enablement state rather than
+store a per-car identity.
 
 ---
 
@@ -175,13 +187,15 @@ level) → `0x3D` WriteMemoryByAddress of ≤ 40 bytes to the channel-2 region (
 | # | Item | Needs |
 |---|---|---|
 | 1 | CAN capture of one real IDS "designate track key" | A car being designated + VCM/VCM II or a J2534/CAN logger |
-| 2 | Confirm PCM vs cluster as the designation store | Item 1, or the IPC (cluster) firmware |
-| 3 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged `0x27` exchange |
-| 4 | Resolve channel 2's EEPROM/RAM backing address (likely `0x3D` target) and any DID that maps to it | Firmware trace of the NVM address table and `0x59644` range check |
-| 5 | Decode the channel-2 128-byte block layout | Firmware trace of the block's consumers |
+| 2 | Confirm the target module (now leaning cluster) | Item 1, or the IPC (cluster) firmware |
+| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | A cluster dump |
+| 4 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged PCM `0x27` exchange |
+| 5 | Find what sets the PCM's `0x55` enablement flag (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
 
-Write services and their IDs are now mapped (§3); what remains before a log is
-the channel-2 address and block layout (items 4–5).
+Write services and their IDs are mapped (§3), `0x3D` is shown RAM-only, and the
+hash-bound byte is a fixed flag — so the per-car identity most likely sits in
+the cluster. A CAN capture (item 1) or a cluster dump (item 3) is now the
+highest-value next step.
 
 ---
 
