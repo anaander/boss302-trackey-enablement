@@ -46,6 +46,14 @@ analyzeHeadless <proj> ipc -process cg_app.bin -noanalysis \
   with their bound and the preceding instructions.
 - `DumpDispatch.java` — postScript: recover each dispatcher's jump-table base and
   dump handler pointers (used to trace the UDS service table to its `0x27` entry).
+- `FindNegResp.java` — postScript: locate the UDS dispatcher / negative-response
+  builder by the set of immediates each function loads (the `0x7F` neg-response SID
+  with the generic NRCs `0x11/0x12/0x13`). This is what reliably found the real
+  dispatcher, `FUN_000143ae` — see `project.md` §8.
+- `DecompileAt.java` — postScript: like `Decompile.java`, but first disassembles +
+  creates a function at each address if one is not already defined (handy for
+  following thunks and pointer-table targets). The saved project carries the
+  `vle=1` context, so new disassembly decodes as VLE.
 - `vle_check.py`    — standalone (no Ghidra): reproduce the VLE evidence — `e_bl`
   call-target clustering and the `e_stwu r1` (`0x1821`) prologue fraction.
 - `run_headless.sh` — convenience wrapper for the import + seed + analyze step.

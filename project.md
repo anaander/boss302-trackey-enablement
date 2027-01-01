@@ -262,18 +262,45 @@ call graph) and the decompiler produces readable C.
   processor with VLE. No physical chip part number is needed to read the code; it
   would only pin the exact MPC5xxx variant (peripheral map).
 
-What this firmware can give, now that it disassembles in Ghidra (highest value
-first):
+### Cluster SecurityAccess (`0x27`) — recovered from the disassembly
 
-1. **The cluster's SecurityAccess seed→key algorithm** — the hard-to-get piece
-   for any emulation, and the main reason the firmware is worth the effort. (The
-   cluster does **not** reuse the PCM's `0x27` constants — LFSR init `0x00C541A9`,
-   poly `0x00109028`, and the level tags/consts are all **absent** from this
-   image — so it has its own algorithm, recoverable only from here.)
-2. **The key-designation / PATS-learn routine** — which UDS service + payload
-   marks a transponder as the track key, and the stored record's format.
-3. **The signal the cluster sends the PCM** once a track key is recognised
-   (what flips the PCM's `0x55`-flagged state at runtime).
+The UDS stack is a table-driven dispatcher, `FUN_000143ae` (the single
+negative-response builder: SID `0x7F`, NRCs `0x11/0x12/0x13/0x22/0x31`). Routing:
+
+- SID → service-index byte table at **`0x967b8`** (`idx = tbl[SID]`, `0xff` =
+  unsupported). `0x27` → service index **6**.
+- Service descriptor table at **`0x96800`** (8 B × 16). Subfunction → handler via
+  a match table at `0x96cb8` into handler records at **`0x968aa`** (0x10 B each;
+  handler pointer at record + `0xa`).
+- Service 6 (`0x27`) owns records `0x0b`–`0x14`: odd records → **requestSeed**
+  `FUN_00014bd2`, even records → **sendKey** `FUN_00014c52`. Five security levels;
+  the level is carried as a bit selector (`se_li` 4 / 8 / 0x10 / 0x20 / default) in
+  the 6-byte record thunks at `0x14a64`+.
+
+**Generic/default level key = `FUN_0001603c`.** A 24-bit Galois LFSR: init
+**`0xC541A9`** (loaded as bytes `a9 41 c5`), feedback polynomial **`0x109028`**
+(step tables at `0x97588`–`0x97594`), 64 bits processed LSB-first over the
+`[seed|tag]` message, output bit-permuted to 3 key bytes. **These are the same
+constants as the PCM** — `tools/pcm_seedkey.py` computes this level's key. (This
+corrects the earlier note claiming the cluster used different constants; the init
+and poly are present, just as split immediates + step tables rather than stored
+32-bit words, which a byte-search missed.)
+
+**Higher, TracKey-relevant levels** gate on a stored **`0x55`** (`'U'`) enablement
+byte — `FUN_00079ab4` (selector `0x10`) checks it, mirroring the PCM channel-2
+byte-7 flag. Its key = `FUN_000785f0`, a fixed bit-permutation / two's-complement
+transform over the seed and stored values at `0x4000103c` / `0x40001024` (not the
+LFSR). On a valid key these levels run state resets (`FUN_000132e0`,
+`FUN_00083b44`) and set cluster flags — the grant/designation path.
+
+Still open (best anchored by a CAN capture of a real IDS designation):
+
+1. **Which security level + subfunction IDS uses** to designate the track key, and
+   the exact stored values (`0x4000103c`/`0x40001024`) its key depends on.
+2. **The key-designation / PATS record** — which service + payload marks a
+   transponder as the track key, and the stored record's format.
+3. **The signal the cluster sends the PCM** once a track key is recognised (what
+   flips the PCM's `0x55`-flagged state at runtime).
 
 ## 9. S550 CAN reference (community work — different platform, useful method)
 
