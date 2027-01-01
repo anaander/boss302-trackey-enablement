@@ -132,6 +132,12 @@ key store.
   cluster (PATS master)**. Not yet proven: the target module is set by the UDS
   addressing in the frames, visible only in a CAN capture or in the cluster
   firmware (not on hand).
+- **Corroborating:** the 2013–2014 Mustang GT could take TracKey programming
+  only if built in the **second half of the model year**, when it got a
+  **revised instrument cluster**. A hardware gate in the cluster is exactly what
+  a cluster-side designation implies — a PCM-only feature would not depend on
+  which cluster was fitted. (The Boss 302 shipped TracKey-capable throughout, so
+  its cluster already had the revision.)
 
 ---
 
