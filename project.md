@@ -253,6 +253,16 @@ tried:
 - **Not ARM, not Thumb, not SH-2** (capstone, both endiannesses: prologue/return
   signatures are near-zero, and `bl`/`bsr` call-target histograms show no
   function clustering).
+- **Not STM32 / any ARM Cortex-M.** Four independent strikes: (a) every STM32 is
+  little-endian, but the image is big-endian; (b) the SBL executes at
+  `0x40003600`, which is the *peripheral* region on a Cortex-M (SRAM is at
+  `0x20000000`); (c) scanning the whole image for the Cortex-M reset-vector
+  signature (word 0 = SP in SRAM, word 1 = odd reset vector in flash, + ≥4 plausible
+  handlers) finds **zero** candidates in either endianness, and only ~0.4 % of
+  words even point into STM32 flash space (`0x08000000`+); (d) the Thumb-2 decode
+  is the ARM/Thumb test above, which already failed. The S550 community's "H503RB"
+  STM32 (§9) is a hobbyist bench tool that *talks to* a cluster over CAN, not the
+  cluster's own MCU.
 - **Not confirmed Fujitsu FR** either, despite the family fitting the profile (a
   big-endian Visteon reconfigurable-TFT cluster MCU — e.g. FR81S / MB91F599-class
   — matches the memory map and the display-cluster use case). FR `CALL label12`
