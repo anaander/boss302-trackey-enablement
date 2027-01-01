@@ -293,12 +293,50 @@ transform over the seed and stored values at `0x4000103c` / `0x40001024` (not th
 LFSR). On a valid key these levels run state resets (`FUN_000132e0`,
 `FUN_00083b44`) and set cluster flags — the grant/designation path.
 
-Still open (best anchored by a CAN capture of a real IDS designation):
+### Cluster RoutineControl (`0x31`) and the PATS key store
 
-1. **Which security level + subfunction IDS uses** to designate the track key, and
-   the exact stored values (`0x4000103c`/`0x40001024`) its key depends on.
-2. **The key-designation / PATS record** — which service + payload marks a
-   transponder as the track key, and the stored record's format.
+`0x31` → `FUN_0001500c`, a table-driven RoutineControl dispatcher: RID matched
+against a table of 8 RIDs at `0x97338` (`FUN_0001510e`); per-RID session/security
+masks at `0x97368`; `(subfunction, RID-index)` → handler via tables at `0x97348` /
+`0x97350` into the handler table at `0x973b4` (`0x10`-byte records, same layout as
+the UDS handlers). The 8 RIDs and their handlers:
+
+| RID | start | requestResults |
+|-----|-------|----------------|
+| `0x0202` | `FUN_000158e8` | `FUN_00015910` (also stop) |
+| `0x0301` | `FUN_00016b42` | — |
+| `0x0304` | `FUN_00016b40` | — |
+| **`0x716b`** | `FUN_00016e6c` | `FUN_00016ee2` |
+| **`0x716c`** | `FUN_00016f7a` | `FUN_00016ffc` |
+| `0xfd80` | `FUN_00017380` | — |
+| `0xff00` | `FUN_00016b3e` | — |
+| `0xff01` | `FUN_00017472` | — |
+
+**`0x716b`/`0x716c` are the PATS programming routines** (the likely designation
+path): `start` runs a verify in the `0x78xxx/0x79xxx` PATS-crypto region (same
+subsystem as `0x27`) and sets a sequence flag; `requestResults` returns a **6-byte
+seed/challenge** (`FUN_00079416`) — a challenge-response that gates key changes,
+with NRCs `0x24`/`0x21`/`0x33`.
+
+The **key store**: key records live in a structure at `DAT_000d5d00` (7 groups of
+`0x40`-byte records: state / key-id / type / flag fields). `FUN_0003554e` is the
+commit sequence; it calls `FUN_00034e1e`, which syncs valid records into the
+active PATS slot tables (`0x400064c8`/`0x400064d8`, and the slot store at
+`0x400053a8`) via the slot writers `FUN_00026508`/`FUN_000265b4`. Marking a key as
+the track key is a field in its `0x40`-byte record, committed by this path.
+
+**Firmware-derived designation command (hypothesis, pending CAN corroboration):**
+extended session (`0x10`) → SecurityAccess `0x27` at the `0x55`-gated level
+(`FUN_000785f0`) → RoutineControl `0x716b`/`0x716c` challenge-response → the key at
+the antenna is typed into its record and committed by `FUN_0003554e`.
+
+Still open — narrowed; each is best *confirmed* by a CAN capture rather than
+discovered (capture hardware currently unavailable, so proceeding firmware-first):
+
+1. **Exact selection:** which of `0x716b`/`0x716c` (and which `0x27` level) IDS
+   actually drives, and the precise payload bytes.
+2. **The track-key record field** — which value in the `0x40`-byte record marks
+   the track (vs. ordinary) key, and the NVM commit.
 3. **The signal the cluster sends the PCM** once a track key is recognised (what
    flips the PCM's `0x55`-flagged state at runtime).
 

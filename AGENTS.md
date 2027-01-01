@@ -35,11 +35,20 @@ binaries and is not needed here.
   Generic level key = `FUN_0001603c` = the **same** Ford LFSR as the PCM
   (`0xC541A9`/`0x109028`). TracKey-gated levels check a stored `0x55` (`'U'`) byte
   (`FUN_00079ab4`) and use transform `FUN_000785f0`.
+- **RoutineControl + PATS store mapped** (§8 "Cluster RoutineControl"): `0x31` →
+  `FUN_0001500c`; 8 RIDs at `0x97338`; **`0x716b`/`0x716c` are the PATS
+  programming routines** (6-byte challenge-response in the `0x78xxx/0x79xxx`
+  crypto). Key records at `DAT_000d5d00` (7×`0x40`-byte); commit = `FUN_0003554e`
+  → `FUN_00034e1e` → slot tables `0x400064c8`/`0x400064d8`/`0x400053a8`.
+- **Firmware-derived designation command (hypothesis):** session `0x10` → `0x27`
+  at the `0x55`-gated level → RoutineControl `0x716b`/`0x716c` challenge-response →
+  key typed into its record + committed by `FUN_0003554e`.
 
-**Open (the remaining work)**
-1. Which security level + subfunction IDS uses to designate the track key, and the
-   stored key inputs (`0x4000103c`/`0x40001024`).
-2. The key-designation / PATS record: service + payload + stored format.
+**Open (narrowed — now confirmation, not discovery)**
+1. Which of `0x716b`/`0x716c` (and which `0x27` level) IDS actually drives, and the
+   exact payload bytes.
+2. Which field in the `0x40`-byte key record marks the *track* (vs ordinary) key,
+   and the NVM commit.
 3. The runtime signal the cluster sends the PCM once a track key is recognised.
 
 **The decisive unblock is a CAN capture** of one real IDS "designate track key"
