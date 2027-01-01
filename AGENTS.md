@@ -94,8 +94,9 @@ Documentation:
 
 ## Repo map
 
-- `project.md` — findings (§1–§7 PCM/strategy, §8 cluster firmware, §9 S550 CAN refs)
+- `project.md` — findings (§1–§6 PCM/strategy, §8 cluster firmware, §7 caution)
 - `tools/pcm_seedkey.py` — seed→key reference
 - `tools/ghidra/` — VLE disassembly toolchain + README
+- `tools/designate/` — OBDLink EX designation framework (scaffold; safety-gated)
 - `AGENTS.md` — this file
 - `IPC/` — owner cluster dumps (git-ignored; not in the repo)
