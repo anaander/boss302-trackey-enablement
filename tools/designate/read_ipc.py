@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from obdlink import OBDLink, UdsError          # noqa: E402
 from cluster_seedkey import gated_level_key     # noqa: E402
 from trackey_designate import (                 # noqa: E402
-    start_session, security_access_generic, SID_SECURITY, GENERIC_REQUEST)
+    start_session, security_access_generic)
 
 SID_RMBA = 0x23
 ALFID = 0x24                    # 4-byte address + 2-byte length
@@ -73,17 +73,15 @@ def establish_read_access(dev, probe=PATS_BLOCK):
                 start_session(dev)
             elif step == "extended":
                 try:
-                    security_access_generic(dev)
+                    if security_access_generic(dev) is not True:
+                        raise UdsError("Generic access was not confirmed")
                 except UdsError as e2:
                     print(f"[access] generic unlock failed: {e2}")
                     return False
-    try:
-        rmba(dev, probe[0], 1)
-        print("[access] reads allowed after generic unlock")
-        return True
-    except UdsError as e:
-        print(f"[access] still refused after all steps: {e}")
-        return False
+            # step == "generic-security": the probe above was the post-unlock
+            # attempt; if it failed we have exhausted every escalation.
+    print("[access] still refused after all steps.")
+    return False
 
 
 def read_block(dev, addr, length, chunk=0x40):
@@ -91,7 +89,13 @@ def read_block(dev, addr, length, chunk=0x40):
     off = 0
     while off < length:
         n = min(chunk, length - off)
-        out += rmba(dev, addr + off, n)
+        data = rmba(dev, addr + off, n)
+        if len(data) != n:
+            # A short ISO-TP reassembly would desync every later offset and make
+            # report() slice the wrong fields silently. Fail loudly instead.
+            raise UdsError(f"short read at 0x{addr + off:08x}: asked {n} B, "
+                           f"got {len(data)} B")
+        out += data
         off += n
     return bytes(out)
 

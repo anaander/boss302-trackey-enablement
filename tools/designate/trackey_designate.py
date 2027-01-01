@@ -56,7 +56,6 @@ SESSION_EXTENDED = 0x03
 
 # PATS programming routines (RoutineControl RIDs): 0x716b enters programming,
 # 0x716c commits. Both gated by the gated-level SecurityAccess unlock.
-RID_PATS = {0x716B: "PATS enter-programming", 0x716C: "PATS commit"}
 ROUTINE_START = 0x01
 ROUTINE_RESULTS = 0x03
 
@@ -92,7 +91,9 @@ def security_access_generic(dev):
     if _generic_seed_to_key is None:
         print("[security] generic seed->key tool unavailable; skipping unlock")
         return False
-    seed = dev.uds([SID_SECURITY, GENERIC_REQUEST])[1:]
+    # uds() returns the full response: [0x67, subfunction, seed...]. Strip both
+    # the response SID and the subfunction echo to get the raw 3-byte seed.
+    seed = dev.uds([SID_SECURITY, GENERIC_REQUEST])[2:]
     seed24 = int.from_bytes(seed[:3], "big")
     print(f"[security] generic seed = {seed[:3].hex()}")
     if seed24 == 0:
@@ -112,7 +113,8 @@ def security_access_gated(dev, secret3):
     fixed function of this secret (NOT of the session seed), so the requestSeed
     here is only to satisfy the sequence/0x55 state; the key comes from secret3.
     """
-    seed = dev.uds([SID_SECURITY, GATED_REQUEST])[1:]
+    # [0x67, subfunction, outcode...]; strip SID + subfunction echo.
+    seed = dev.uds([SID_SECURITY, GATED_REQUEST])[2:]
     print(f"[security] gated requestSeed -> {seed.hex()} "
           f"(outcode; not used for the key)")
     key = gated_level_key(secret3)
@@ -133,14 +135,14 @@ def read_pats_status(dev, rid):
     return status
 
 
-def designate(dev, rid, armed):
+def designate(dev, *, armed, gated_access):
     """Drive the PATS programming routines. Writes are the irreversible step.
 
     Flow (no crypto beyond the unlock): startRoutine 0x716b enters programming
     (NRC 0x33 if the gated level is not unlocked, 0x13 if 8 keys already); read
     status; *present/cycle the physical key at the antenna to learn it*;
     startRoutine 0x716c commits. The startRoutine calls are what change cluster
-    state, so they are gated by `armed`.
+    state, so they require explicit arming and confirmed access in this session.
 
     WARNING: entering PATS programming can reset/relearn the key set. Do not arm
     this without understanding the procedure and having every key on hand.
@@ -154,6 +156,8 @@ def designate(dev, rid, armed):
               f"({' '.join(f'{b:02X}' for b in commit)})")
         print("[designate] not sent (need --crypto-validated; see project.md §7).")
         return
+    if gated_access is not True:
+        raise UdsError("Programming refused: gated access was not confirmed")
     print("[designate] start 0x716b (enter programming)")
     dev.uds(enter)
     read_pats_status(dev, 0x716B)
@@ -172,8 +176,6 @@ def main():
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--tx", type=lambda x: int(x, 0), default=0x720)
     ap.add_argument("--rx", type=lambda x: int(x, 0), default=0x728)
-    ap.add_argument("--rid", type=lambda x: int(x, 0), default=0x716B,
-                    help="PATS routine id (0x716b or 0x716c)")
     ap.add_argument("--secret", type=lambda x: bytes.fromhex(x), default=None,
                     help="cluster 3-byte NVM secret (hex, e.g. A1B2C3) = "
                          "0x4000103c[0],[1] + byte@0x40001024; needed to unlock "
@@ -185,8 +187,8 @@ def main():
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
 
-    if args.rid not in RID_PATS:
-        ap.error(f"--rid must be one of {[hex(k) for k in RID_PATS]}")
+    if args.crypto_validated and args.secret is None:
+        ap.error("Programming refused: missing required credential")
     if args.secret is not None and len(args.secret) != 3:
         ap.error("--secret must be exactly 3 bytes (6 hex chars)")
 
@@ -194,14 +196,16 @@ def main():
         dev.init()
         print(f"[init] adapter up; addressing tx=0x{args.tx:03x} rx=0x{args.rx:03x}")
         start_session(dev)
-        security_access_generic(dev)
+        if security_access_generic(dev) is not True:
+            raise UdsError("Generic access was not confirmed")
+        gated_access = False
         if args.secret is not None:
-            security_access_gated(dev, args.secret)
+            gated_access = security_access_gated(dev, args.secret)
         else:
             print("[security] no --secret given; track-key level left locked "
                   "(generic unlock only). Supply the 3-byte NVM secret to unlock it.")
         print("\nNOTE: the key to designate must be at the cluster antenna.\n")
-        designate(dev, args.rid, armed=args.crypto_validated)
+        designate(dev, armed=args.crypto_validated, gated_access=gated_access)
 
 
 if __name__ == "__main__":

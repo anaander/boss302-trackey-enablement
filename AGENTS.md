@@ -20,9 +20,10 @@ binaries and is not needed here.
 ## Status snapshot
 
 **Done / established**
-- PCM side is essentially complete (see §1–§6): the per-car identity is *not* in
-  the PCM; the PCM holds a fixed `0x55` enablement flag (channel-2 byte 7), bound
-  into the calibration hash. PCM `0x27` seed/key = Ford 24-bit LFSR, init
+- See project.md §2 for Ford's functional checks. The cluster message can appear
+  before PCM support is installed. The 2013 PCM's fixed calibration input has
+  no established role in runtime selection. The two-car match concerns 2012.
+- PCM `0x27` seed/key = Ford 24-bit LFSR, init
   `0xC541A9`, poly `0x109028` (`tools/pcm_seedkey.py`), not yet validated live.
 - Per-car track-key identity most likely lives in the **instrument cluster (PATS
   master)** — corroborated by the 2013–2014 GT mid-year revised-cluster gate.
@@ -43,7 +44,7 @@ binaries and is not needed here.
   challenge-response**; they are a state machine gated only by the gated-level
   unlock (`FUN_00079be4`, NRC `0x33` if not unlocked). requestResults = status
   `[state, key_count,…]`. Keys counted in NVM table `0x40001048` (type `0x50–0x57`).
-- **Designation procedure:** session `0x10` → `0x27` gated unlock (with NVM secret)
+- **Unverified designation hypothesis:** session `0x10` → `0x27` gated unlock (with NVM secret)
   → `0x716b` enter programming → present/cycle key at antenna → `0x716c` commit.
 - **Read-only path to the open items:** cluster supports `0x23` ReadMemoryByAddress
   (ALFID `0x24`; whitelist `FUN_00027710` covers `0x40001008–0x400010e7`); `0x3D`
@@ -51,7 +52,7 @@ binaries and is not needed here.
   recovering the NVM secret and (from a cluster with a track key) the track-key
   slot type, without IDS or a capture.
 
-**Open (confirmation, not discovery)**
+**Open questions**
 1. Track-key slot type value in `0x50–0x57` (candidate `0x55`; `0x40001048` is
    NVM-pointer-written, so confirm by reading a cluster with a track key).
 2. Exact `0x27` subfunction (via `0x96cb8`) + one live outcode/incode pair to

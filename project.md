@@ -5,7 +5,7 @@ about the **second half of TracKey**: designating one ignition key as the
 "track key", the procedure Ford runs from IDS with a VCM/VCM II, and whether
 it can be logged or emulated.
 
-All addresses are **real PCM addresses**. The PCM firmware images referred to
+Addresses refer to the module discussed in each section. The PCM firmware images referred to
 (5BB/5BA TracKey, ABB/ZC stock) live in the other project; no binaries are
 kept here.
 
@@ -19,16 +19,30 @@ designation, or by driving the UDS services directly.
 
 ---
 
-## 2. What TracKey needs, beyond the flash
+## 2. How to tell which part of TracKey is working
 
-1. The PCM flash (the MBTK second calibration) — covered by the other project.
-2. **Designating a specific key's PATS transponder as the track key.** Ford
-   does this from IDS. It is stored in non-volatile memory and persists without
-   touching the calibration image.
+Ford documents three separate observations for the factory Boss 302 installation.
+These are observable behaviors. The internal implementation remains open.
 
-On the S197 Mustang, PATS enrolment lives in the instrument cluster (IPC). The
-open question is whether the *track-key* designation is held in the PCM or in
-the cluster.
+| Observation | What it supports | What remains unknown |
+|---|---|---|
+| Only the designated key produces the TracKey Active message at ignition on | The car distinguishes the keys. Ford checks this before the PCM reflash. | Whether the PCM acts on that distinction |
+| With the engine running and Pit Lane Speed Control active, the green speed control indicator flashes twice per second | Ford uses this as a functional check of both key programming and PCM support. | Which individual calibration tables are in use |
+| The cluster later reports Idle Enabled or Engine Enabled | Both labels refer to lopey idle becoming available. | Absence of this later message alone cannot establish that other features failed. |
+
+Ford also describes replacing the designated key without another PCM flash.
+It lists PATS synchronization and TracKey designation separately. Evidence of
+ordinary key enrollment alone therefore cannot establish how designation works.
+
+For the modified car, record each key's ignition-on message, observed PCM feature
+behavior and later idle message separately. Use “unknown” for anything not observed.
+If both keys start the engine, that alone says nothing about mode selection.
+The effect of disabling PATS on these observations has not been established.
+
+Sources from Ford Performance's Boss 302 installation guide include
+[the order of installation](https://performanceparts.ford.com/download/instructionsheets/FordInstShtM-9603-MBTKA.pdf#page=4),
+[regular key and replacement checks](https://performanceparts.ford.com/download/instructionsheets/FordInstShtM-9603-MBTKA.pdf#page=6)
+and [functional checks and idle messages](https://performanceparts.ford.com/download/instructionsheets/FordInstShtM-9603-MBTKA.pdf#page=7).
 
 ---
 
@@ -73,26 +87,16 @@ behind SecurityAccess.
   `0x59644`, which restricts the target to **`0x40000000`–`0x40011FFF` (RAM
   only)** — so a `0x3D` write is volatile and cannot persist by itself.
 
-### The hash-bound byte is a fixed flag, not a per-car key ID
-Earlier this block was read as the likely store for the track key's identity.
-The hash evidence rules that out. The calibration's GOST hash only validates
-when channel-2 byte 7 = `0x55`, so **every car running this calibration must
-have `0x55` there** — the two-car match proved the calibration is identical
-across cars, so this byte cannot be a per-car value. It is a fixed
-**mode/enablement flag** the calibration is cryptographically bound to (plausibly
-"TracKey calibration present / security state"), not the transponder identity.
-The per-car track-key identity is therefore stored elsewhere — most likely the
-**instrument cluster (PATS master)**.
+### What the PCM evidence establishes
 
-### The key record is not written by PCM code; `0x3D` is RAM-only
-Channel 2 is **read-only from the PCM application's side** — the firmware reads
-and shadow-checks it but never writes it with a literal channel. And `0x3D`
-WriteMemoryByAddress validates its target to **`0x40000000`–`0x40011FFF` only**
-(worker `0x59644`): that is RAM, so a `0x3D` write is **volatile** and cannot by
-itself persist a designation to EEPROM. So neither a `0x3D` RAM poke nor any
-PCM-internal logic stores a persistent per-car designation that could be
-reversed into a fixed command. This points the per-car identity at the cluster,
-with the PCM side being the fixed `0x55` enablement flag.
+The companion calibration project's §4 reports a fixed input of `0x55` for
+the analyzed **2013 5BA** image. The independent two-car match concerns
+**2012 5BB**, which omits this input. The match cannot corroborate the 2013
+value across cars. Neither result identifies the runtime mode selector.
+
+The documented PCM memory write is limited to RAM. That observation only
+describes one service. It cannot exclude persistent storage elsewhere or
+establish which module remembers the designated key.
 
 ### SecurityAccess (0x27) seed → key
 - Levels: requestSeed `0x03/0x05/0x39/0x3B`, sendKey `0x04/0x06/0x3A/0x3C`.
@@ -119,19 +123,12 @@ length, dest)`. Records are 12-byte entries in a table at `0x4001xxxx`.
 | 1 | 512 B | reflash-detection record (the `0x102A0`/`0x102A2` copies; item 2a of the other project) |
 | 2 | 128 B | **dedicated block**, kept with a redundant shadow copy and byte-by-byte integrity repair (`0xBB8F0`+). **Byte 7 (= `0x55` in 5BA) is bound into the TracKey calibration's GOST hash.** |
 
-Channel 2 is small, redundantly stored and hash-bound — but byte 7 is a fixed
-`0x55` flag (above), so the block is enablement/security state, not the per-car
-key store.
+### Where the designation lives
 
-### Where the designation lives — leans cluster-side
-- The hash-bound PCM byte is a fixed flag, not a per-car value, and the PCM has
-  no persistent-write path to it that could encode a per-car identity (above).
-- Standard S197 PATS gives the PCM only valid/invalid, not key identity, which
-  already fits the PCM holding only an enablement flag.
-- So the per-car track-key identity most likely lives in the **instrument
-  cluster (PATS master)**. Not yet proven: the target module is set by the UDS
-  addressing in the frames, visible only in a CAN capture or in the cluster
-  firmware (not on hand).
+The cluster remains a plausible candidate given its key management and display
+functions (§8). The location of the persistent designation is still open.
+One fixed byte does not establish the purpose of the rest of channel 2.
+
 - **Corroborating:** the 2013–2014 Mustang GT could take TracKey programming
   only if built in the **second half of the model year**, when it got a
   **revised instrument cluster**. A hardware gate in the cluster is exactly what
@@ -196,7 +193,7 @@ store a per-car identity.
 | 2 | Confirm the target module (now leaning cluster) | Item 1, or the IPC (cluster) firmware |
 | 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); **ISA = PowerPC VLE (MPC5xxx e200)**, disassembles in Ghidra (language `PowerPC:BE:64:VLE-32addr`, `vle` context = 1, base `0x8000`). No part number needed to read it |
 | 4 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged PCM `0x27` exchange |
-| 5 | Find what sets the PCM's `0x55` enablement flag (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
+| 5 | Find what sets the 2013 PCM's `0x55` value (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
 
 Write services and their IDs are mapped (§3), `0x3D` is shown RAM-only, and the
 hash-bound byte is a fixed flag — so the per-car identity most likely sits in
@@ -288,7 +285,7 @@ and poly are present, just as split immediates + step tables rather than stored
 
 **The TracKey level (`0x55`-gated) is a Ford incode/outcode scheme, fully
 recovered.** `FUN_00079ab4` (level selector `0x10`) handles its sendKey; it gates
-on the stored **`0x55`** (`'U'`) byte (mirroring the PCM channel-2 byte-7 flag)
+on the stored **`0x55`** (`'U'`) byte (no established link to the PCM value)
 and on the secrets being programmed (`FUN_00079bf6`). The expected key is
 `FUN_000785f0` applied to a **fixed 3-byte per-cluster secret in NVM** —
 `DAT_4000103c[0]`, `DAT_4000103c[1]`, and the byte at `0x40001024` — and the
@@ -333,36 +330,33 @@ unlock marker is set (state byte `== 0xAA`), else **NRC `0x33`**. `0x716b` enter
 programming (also rejects with `0x13` if 8 keys are already present —
 `FUN_0007a318` counts keys), `0x716c` commits (persists the key count
 `DAT_40001038`). `requestResults` (`FUN_00079416`) returns a **status**, not a
-seed: `[state, key_count, 0,0,0,0]`. So the whole designation is gated by the one
-SecurityAccess unlock already recovered above — there is no second crypto.
+seed: `[state, key_count, 0,0,0,0]`. This supports a key programming interpretation. The evidence does
+not show that these routines assign the TracKey role.
 
 The **key store**: programmed keys are counted in an 8-slot NVM table at
 `0x40001048` (type byte per slot in `0x50`–`0x57`); the runtime key records live
 at `DAT_000d5d00` / `0x400053a8` (`FUN_0003554e` → `FUN_00034e1e` sync, slot
 writers `FUN_00026508`/`FUN_000265b4`). A key is learned physically (transponder
-presented at the antenna while in programming mode); the track-vs-ordinary
-distinction is the slot type value.
+presented at the antenna while in programming mode). The proposed role of the slot type in TracKey selection remains unverified.
 
-**Firmware-derived designation procedure:** extended session (`0x10`) →
+**Unverified hypothesis about designation.** The proposed sequence is extended session (`0x10`) →
 SecurityAccess `0x27` at the `0x55`-gated level (incode/outcode, needs the NVM
 secret) → RoutineControl `0x716b` start (enter programming) → present/cycle the
 key at the antenna (learned into a slot) → RoutineControl `0x716c` start (commit).
 
-Still open — and all three are now answerable by a **read-only** cluster read,
-no IDS or capture required (see the readback path below):
+Open questions require independent evidence.
 
-1. **The track-key slot type** — which value in `0x50`–`0x57` marks the track (vs.
-   ordinary) key. Strong candidate `0x55`; resolved by reading the slot table of a
-   cluster that has a designated track key.
+1. **Key role** — A single snapshot cannot distinguish a role marker from
+   unrelated slot metadata. Repeated numeric values in separate modules do
+   not establish shared meaning.
 2. **The gated-level secret** (and validating `FUN_000785f0`) — the 3 secret bytes
    are directly readable (below), and the exact `0x27` subfunction is in the
    `0x96cb8` table (confirm on the car: the requestSeed returning `67 3B <3-byte>`
    that sets the `0x55` state).
-3. **The signal the cluster sends the PCM** once a track key is recognised (what
-   flips the PCM's `0x55`-flagged state at runtime) — the PATS state is readable;
-   the broadcast frame itself still wants a passive capture.
+3. **Runtime mode selection** — The communication path and the PCM decision
+   remain unknown. A cluster snapshot cannot establish either.
 
-### ReadMemoryByAddress (`0x23`) — a read-only path to all of the above
+### Cluster memory observations
 
 The cluster supports **`0x23` ReadMemoryByAddress** (ALFID `0x24` = 4-byte addr +
 2-byte len; handler `FUN_000275d0`) and **`0x22` ReadDataByIdentifier**; it does

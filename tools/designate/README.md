@@ -36,10 +36,10 @@ Requires `pyserial` (`pip install pyserial`).
 ## What runs today vs. what is stubbed
 | Piece | State |
 |-------|-------|
-| Transport, session, generic `0x27` unlock, reading the challenge | **runnable** |
+| Generic access | **Unvalidated** — known response parsing issue affects both tools |
 | `gated_level_key()` — `0x55`-gated level key (`FUN_000785f0`) | **recovered** — needs the 3-byte NVM secret (`--secret`) |
 | `0x716b/0x716c` PATS routines | **recovered** — a programming state machine gated by the unlock; **no challenge crypto** |
-| The programming writes | **hard-gated** behind `--crypto-validated` |
+| Programming writes | Refused unless explicitly armed with a credential and both access checks report success in the current session |
 
 ## The gated (track-key) level — incode/outcode
 The track-key SecurityAccess level is Ford incode/outcode, **not** a seed→key the
@@ -60,7 +60,10 @@ the programming writes**.
 python3 trackey_designate.py --port /dev/tty.usbserial-XXXX --debug \
     [--secret AABBCC]
 ```
-Options: `--tx`/`--rx` (default `0x720`/`0x728`), `--rid` (`0x716b` or `0x716c`),
+The routine sequence is fixed. The former `--rid` option was ignored and has been removed.
+Arming is an operator assertion. The tool cannot verify prior validation.
+
+Options: `--tx`/`--rx` (default `0x720`/`0x728`),
 `--secret` (3-byte cluster NVM secret, to unlock the track-key level),
 `--crypto-validated` (arms the programming writes — only after you have the NVM
 secret, confirmed the gated key against a live pair, and understand the procedure).
