@@ -194,7 +194,7 @@ store a per-car identity.
 |---|---|---|
 | 1 | CAN capture of one real IDS "designate track key" | A car being designated + VCM/VCM II or a J2534/CAN logger |
 | 2 | Confirm the target module (now leaning cluster) | Item 1, or the IPC (cluster) firmware |
-| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); blocked on identifying the MCU/ISA — need the main cluster IC's part number, then a matching disassembler |
+| 3 | Instrument-cluster (PATS master) firmware + its security algorithm | **In hand** (`IPC/`, §8); blocked on identifying the MCU/ISA — need the main cluster IC's part number, then a matching disassembler. Lead: S550 analog cluster is the **same Visteon `14C026` platform** (§9) — an S550 board teardown photo may reveal the shared MCU part number |
 | 4 | Validate `pcm_seedkey.py` against a live seed/key pair | One logged PCM `0x27` exchange |
 | 5 | Find what sets the PCM's `0x55` enablement flag (and how it persists) | Firmware trace of the channel-2 EEPROM backing / NVM commit path |
 
@@ -280,6 +280,81 @@ What this firmware can give, once the ISA is known and it is disassembled
    marks a transponder as the track key, and the stored record's format.
 3. **The signal the cluster sends the PCM** once a track key is recognised
    (what flips the PCM's `0x55`-flagged state at runtime).
+
+## 9. S550 CAN reference (community work — different platform, useful method)
+
+Three public S550 Mustang CAN projects. **Platform caveat up front:** these are
+all **S550 (2015+)**; the Boss 302 is **S197 (2005–2014)**, a different cluster
+generation. The S550 runs a hybrid analog-gauge + TFT cluster on **HS3-CAN**, and
+a central gateway (GWM) sits between HS-CAN at the OBD port and the cluster bus —
+neither of which matches the S197 wiring. So **the arbitration IDs and payloads
+below do not transfer to the Boss car**; they are leads for *how* to read a
+capture, not a decode of it.
+
+Sources:
+- **`EricTurner3/s550-canbus`** — the substantial one. A bench + in-car CAN
+  reverse-engineering project on an S550 cluster, with a per-module ID database
+  and Python tooling.
+- **`v-ivanyshyn/parse_can_logs`** — a per-byte CAN-stream plotter (Python +
+  matplotlib) plus a hand-written "Ford HS1 & HS3 CAN IDs (Mustang S550, GT,
+  6R80)" summary. Most entries are the author's unverified guesses.
+- **`ufnalski/ford_mustang_cluster_h503rb`** — a classroom CAN-training project.
+  Note: **"H503RB" is the author's own STM32 test-node MCU, not a Ford part
+  number** and not the cluster's processor; the repo never names the cluster's
+  MCU, so it does **not** help identify our ISA (§8).
+
+### The method worth copying
+EricTurner3 combines three techniques — the same three §5 calls for:
+1. **Passive logging** from real cars (plus shared GT/GT350 logs and a freeze
+   frame).
+2. **Firmware analysis** — he extracted the list of CAN IDs a cluster *receives*
+   and *transmits* straight from its VBF (see the parallel below), catching IDs
+   that never appeared in any live log.
+3. **Active bench sweeps** — `interactive_brute_force.py` sweeps one signal/byte
+   while holding everything else steady; `ipc_dtc_test.py` has scan/mute/watch
+   modes to bisect which frame drives a function. Hardware is a CANable USB-CAN
+   adapter, a 12 V bench supply, and `python-can`.
+
+The load-bearing discovery for any cluster bench work: **`0x3B3` must be sent
+first and kept going — it wakes the cluster** (byte 0 upper nibble = 4). Nothing
+else responds until it is present.
+
+### Parallel that matters to our firmware track (§8)
+EricTurner's bench clusters are **`FR33-10890-AA`** and a firmware part
+**`KR3T-14C026-AC`** — i.e. the S550 analog cluster app is **also a `14C026`
+VBF**, the same Visteon part-numbering and container as our Boss `DR33-10849`
+`14C026`. That strongly suggests both clusters are the **same Visteon IPC
+platform/MCU family**. Consequences:
+- If anyone has identified the **main IC on an S550 analog cluster board**, that
+  part number is a strong candidate for the Boss cluster's MCU too — the §8
+  blocker. Worth chasing in S550 teardown photos.
+- His firmware-extracted "received/transmitted ID" method is a **template** for
+  what to pull from our `DR33-10849` `14C026` once its ISA is known.
+
+### Track Apps ≠ track-key designation (important)
+These repos decode **Track Apps** — the acceleration/braking/g-force *display*
+feature — driven by telemetry frames:
+- `0x76` — steering angle + **Track Apps g-meter** (50 Hz; lateral g = `(b2−16)/8`,
+  longitudinal from b3–b4); `0x3B2` — Track Apps + turn signals.
+
+That is the cluster *drawing* the Track Apps screen. It is **not** the PATS
+track-**key** *designation* we're after. On the PATS/security side the S550 data
+is thin and explicitly different from S197: EricTurner's index lists
+- `0x38D` — key/start + Track Apps; fields `immoMsgTxt_D_Rq`,
+  `SecurityMsgTxt_D_Rq`, key-status text like "Key Program Successful" /
+  "No Key Detected",
+
+but both repos note **PATS and MyKey are essentially absent** from the S550
+captures, and S550 security differs from the S197 PATS-master model in §3. So
+these sources help with **cluster-comms method and the firmware-platform lead**,
+not with the designation payload itself — that still needs a capture of a real
+S197 IDS designation (item 1) or the disassembled Boss cluster (item 3).
+
+Other IDs noted (S550, display/config, for orientation only): `0x3C8` drive
+mode + MyColor (cluster TX), `0x40A` VIN in ASCII, `0x430` odometer (cluster TX),
+`0x3B5` tire pressure, `0x3B4` TPMS.
+
+---
 
 ## 7. Caution
 
