@@ -1,32 +1,31 @@
 #!/usr/bin/env python3
 """Track-key designation framework (instrument cluster, over OBDLink EX).
 
-This scaffolds the designation sequence derived from the cluster firmware
-(project.md §8). It is a FRAMEWORK, not a finished, validated tool:
+This drives the designation sequence derived from the cluster firmware
+(project.md §8). The crypto is fully recovered; the remaining inputs are a
+per-car secret and (ideally) one capture to confirm before writing:
 
-  RUNNABLE today      - transport, DiagnosticSessionControl, and SecurityAccess
-                        at the GENERIC level (the Ford 24-bit LFSR shared with
-                        the PCM, tools/pcm_seedkey.py). Also reads the PATS
-                        routine's 6-byte challenge.
-  HOOKS (not yet safe) - two crypto pieces are NOT yet transcribed to runnable
-                        code and are left as explicit, raising hooks:
-                          * gated_level_key()  <- firmware FUN_000785f0, the
-                            0x55-gated SecurityAccess level's key transform.
-                          * answer_pats_challenge() <- the response the cluster
-                            expects to its 0x716b/0x716c 6-byte seed.
-  HARD-GATED          - the irreversible designation write is refused unless you
-                        pass --crypto-validated, i.e. you have confirmed the two
-                        hooks against a real CAN capture. Writing PATS/immobiliser
-                        data on an unvalidated transcription can immobilise the
-                        car (project.md §7).
+  RUNNABLE          - transport, DiagnosticSessionControl, SecurityAccess at the
+                      GENERIC level (Ford 24-bit LFSR, tools/pcm_seedkey.py) and
+                      at the 0x55-GATED (track-key) level (firmware FUN_000785f0,
+                      tools/cluster_seedkey.py) -- the gated level needs the
+                      cluster's 3-byte NVM secret via --secret.
+  NO SECOND CRYPTO  - the PATS routines 0x716b/0x716c are NOT a challenge-
+                      response; they are a key-programming state machine gated
+                      solely by the gated-level unlock (NRC 0x33 if not
+                      unlocked). Their "6 bytes" is a status read.
+  HARD-GATED        - the programming writes (startRoutine 0x716b/0x716c) are
+                      refused unless you pass --crypto-validated: you have the
+                      NVM secret, confirmed the gated key against one live pair,
+                      and understand the procedure. A wrong PATS/immobiliser
+                      write can immobilise the car (project.md §7).
 
-So out of the box this tool establishes a session, unlocks the generic level,
-and reads the challenge -- and PRINTS the designation request it WOULD send,
-without sending it. That is the safe, useful default until a capture confirms
-the gaps.
+Out of the box (no --secret, disarmed) it establishes a session, unlocks the
+generic level, and PRINTS the steps it would take -- the safe default.
 
 Usage:
-    python3 trackey_designate.py --port /dev/tty.usbserial-XXXX [--debug]
+    python3 trackey_designate.py --port /dev/tty.usbserial-XXXX \
+        [--secret AABBCC] [--crypto-validated] [--debug]
 
 The physical key to be designated must be in the ignition / at the cluster's
 transponder antenna; no command substitutes for the key being present.
@@ -46,6 +45,8 @@ try:
 except Exception:
     _generic_seed_to_key = None
 
+from cluster_seedkey import gated_level_key  # noqa: E402  (0x55-gated level)
+
 # ---- UDS service / subfunction constants (from project.md §8) -------------
 SID_SESSION = 0x10
 SID_SECURITY = 0x27
@@ -53,44 +54,31 @@ SID_ROUTINE = 0x31
 
 SESSION_EXTENDED = 0x03
 
-# PATS programming routines (RoutineControl RIDs). 0x716b / 0x716c are the
-# challenge-response programming routines; which one IDS drives for track-key
-# designation is the open item a capture settles.
-RID_PATS = {0x716B: "PATS program A", 0x716C: "PATS program B"}
+# PATS programming routines (RoutineControl RIDs): 0x716b enters programming,
+# 0x716c commits. Both gated by the gated-level SecurityAccess unlock.
+RID_PATS = {0x716B: "PATS enter-programming", 0x716C: "PATS commit"}
 ROUTINE_START = 0x01
 ROUTINE_RESULTS = 0x03
 
 # SecurityAccess levels. requestSeed = odd subfunction, sendKey = even.
-# The generic level is runnable now; the 0x55-gated level needs the hook.
 GENERIC_REQUEST, GENERIC_SEND = 0x01, 0x02
-GATED_REQUEST, GATED_SEND = 0x03, 0x04   # placeholder; confirm level via capture
+# The 0x55-gated (track-key) level: its UDS subfunction pair is selected via the
+# firmware match table at 0x96cb8. These defaults are a starting point; confirm
+# the exact pair on the car -- the requestSeed that answers `67 3B <3-byte seed>`
+# and sets the 0x55 state is the track-key level (project.md §8).
+GATED_REQUEST, GATED_SEND = 0x3B, 0x3C
 
 
-# ---- crypto hooks (fill in, then validate against a capture) --------------
-def gated_level_key(seed: bytes) -> bytes:
-    """Key for the 0x55-gated SecurityAccess level (firmware FUN_000785f0).
-
-    Not yet transcribed. FUN_000785f0 is a fixed bit-permutation / two's-
-    complement transform over the seed and stored values (0x4000103c /
-    0x40001024), guarded by the stored 0x55 ('U') enablement byte. Transcribe
-    it from the disassembly, then confirm against one captured seed/key pair.
-    """
-    raise NotImplementedError(
-        "gated_level_key: transcribe FUN_000785f0 and validate against a "
-        "captured seed/key pair before use")
-
-
-def answer_pats_challenge(seed6: bytes) -> bytes:
-    """Response to the 0x716b/0x716c 6-byte challenge (PATS-crypto region).
-
-    Not yet transcribed. The start routine verifies in the 0x78xxx/0x79xxx
-    crypto block and requestResults returns this 6-byte seed; the cluster then
-    expects a matching response to permit the key change. Recover it from the
-    disassembly or a captured exchange.
-    """
-    raise NotImplementedError(
-        "answer_pats_challenge: recover the 0x716b/0x716c response crypto and "
-        "validate against a capture before use")
+# ---- remaining crypto hook (fill in, then validate against a capture) ------
+# gated_level_key() is now implemented (cluster_seedkey.py, firmware FUN_000785f0)
+# but it needs the cluster's 3-byte NVM secret as input -- see security_access_gated.
+# NOTE on the PATS routines (0x716b/0x716c): these are NOT a crypto
+# challenge-response. The firmware confirms (project.md §8) that they are a
+# key-programming state machine gated solely by the SecurityAccess unlock above
+# (FUN_00079be4 checks the gated-level unlock is active; else NRC 0x33). The
+# requestResults "6 bytes" is a STATUS read [state, key_count, 0,0,0,0], not a
+# challenge. So there is no second crypto to transcribe -- once the gated level
+# is unlocked, you drive the routines in sequence and present the physical key.
 
 
 # ---- sequence steps -------------------------------------------------------
@@ -116,34 +104,65 @@ def security_access_generic(dev):
     return True
 
 
-def read_pats_challenge(dev, rid):
-    dev.uds([SID_ROUTINE, ROUTINE_START, rid >> 8, rid & 0xFF])
+def security_access_gated(dev, secret3):
+    """Unlock the 0x55-gated (track-key) level using the cluster's NVM secret.
+
+    secret3 = the 3 stored bytes (DAT_4000103c[0], DAT_4000103c[1],
+    byte@0x40001024), read from the cluster. The cluster's expected key is a
+    fixed function of this secret (NOT of the session seed), so the requestSeed
+    here is only to satisfy the sequence/0x55 state; the key comes from secret3.
+    """
+    seed = dev.uds([SID_SECURITY, GATED_REQUEST])[1:]
+    print(f"[security] gated requestSeed -> {seed.hex()} "
+          f"(outcode; not used for the key)")
+    key = gated_level_key(secret3)
+    dev.uds([SID_SECURITY, GATED_SEND] + list(key))
+    print(f"[security] gated unlock OK (key {key.hex()})")
+    return True
+
+
+def read_pats_status(dev, rid):
+    """requestResults -> [state, key_count, 0,0,0,0] (a status read, not a seed)."""
     res = dev.uds([SID_ROUTINE, ROUTINE_RESULTS, rid >> 8, rid & 0xFF])
-    # response: 31 03 <rid hi> <rid lo> <6-byte challenge ...>
-    seed6 = res[4:10]
-    print(f"[routine 0x{rid:04x}] challenge = {seed6.hex()}")
-    return seed6
+    status = res[4:10]           # 31 03 <rid hi><rid lo> <6 status bytes>
+    if len(status) >= 2:
+        print(f"[routine 0x{rid:04x}] status: state=0x{status[0]:02x} "
+              f"key_count={status[1]}")
+    else:
+        print(f"[routine 0x{rid:04x}] status raw: {status.hex()}")
+    return status
 
 
 def designate(dev, rid, armed):
-    """The irreversible step. Refuses to send unless armed + crypto validated."""
-    seed6 = read_pats_challenge(dev, rid)
-    try:
-        answer = answer_pats_challenge(seed6)
-    except NotImplementedError as e:
-        answer = None
-        print(f"[designate] challenge-response not available: {e}")
-    req = [SID_ROUTINE, ROUTINE_START, rid >> 8, rid & 0xFF] + \
-          (list(answer) if answer else ["<response>", "..."])
-    pretty = " ".join(f"{b:02X}" if isinstance(b, int) else b for b in req)
-    if not armed or answer is None:
-        print(f"[designate] DRY RUN -- would send: {pretty}")
-        print("[designate] not sent (need --crypto-validated and the hooks "
-              "filled; see project.md §7).")
+    """Drive the PATS programming routines. Writes are the irreversible step.
+
+    Flow (no crypto beyond the unlock): startRoutine 0x716b enters programming
+    (NRC 0x33 if the gated level is not unlocked, 0x13 if 8 keys already); read
+    status; *present/cycle the physical key at the antenna to learn it*;
+    startRoutine 0x716c commits. The startRoutine calls are what change cluster
+    state, so they are gated by `armed`.
+
+    WARNING: entering PATS programming can reset/relearn the key set. Do not arm
+    this without understanding the procedure and having every key on hand.
+    """
+    enter = [SID_ROUTINE, ROUTINE_START, 0x71, 0x6B]
+    commit = [SID_ROUTINE, ROUTINE_START, 0x71, 0x6C]
+    if not armed:
+        print(f"[designate] DRY RUN -- would: "
+              f"start 0x716b ({' '.join(f'{b:02X}' for b in enter)}), "
+              f"read status, [present key], start 0x716c "
+              f"({' '.join(f'{b:02X}' for b in commit)})")
+        print("[designate] not sent (need --crypto-validated; see project.md §7).")
         return
-    print(f"[designate] sending: {pretty}")
-    dev.uds(req)
-    print("[designate] sent. Verify the key now operates as the track key.")
+    print("[designate] start 0x716b (enter programming)")
+    dev.uds(enter)
+    read_pats_status(dev, 0x716B)
+    print("[designate] >>> present / cycle the key to designate at the antenna now <<<")
+    input("[designate] press Enter once the key has been presented... ")
+    print("[designate] start 0x716c (commit)")
+    dev.uds(commit)
+    read_pats_status(dev, 0x716C)
+    print("[designate] done. Verify the key now operates as the track key.")
 
 
 def main():
@@ -155,20 +174,32 @@ def main():
     ap.add_argument("--rx", type=lambda x: int(x, 0), default=0x728)
     ap.add_argument("--rid", type=lambda x: int(x, 0), default=0x716B,
                     help="PATS routine id (0x716b or 0x716c)")
+    ap.add_argument("--secret", type=lambda x: bytes.fromhex(x), default=None,
+                    help="cluster 3-byte NVM secret (hex, e.g. A1B2C3) = "
+                         "0x4000103c[0],[1] + byte@0x40001024; needed to unlock "
+                         "the track-key level. Read it from the cluster's NVM.")
     ap.add_argument("--crypto-validated", action="store_true",
-                    help="arm the irreversible write; ONLY after both crypto "
-                         "hooks are filled and confirmed against a capture")
+                    help="arm the programming writes; ONLY after you have the NVM "
+                         "secret, confirmed the gated key against a live pair, "
+                         "and understand the procedure (project.md §7)")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
 
     if args.rid not in RID_PATS:
         ap.error(f"--rid must be one of {[hex(k) for k in RID_PATS]}")
+    if args.secret is not None and len(args.secret) != 3:
+        ap.error("--secret must be exactly 3 bytes (6 hex chars)")
 
     with OBDLink(args.port, args.baud, args.tx, args.rx, debug=args.debug) as dev:
         dev.init()
         print(f"[init] adapter up; addressing tx=0x{args.tx:03x} rx=0x{args.rx:03x}")
         start_session(dev)
         security_access_generic(dev)
+        if args.secret is not None:
+            security_access_gated(dev, args.secret)
+        else:
+            print("[security] no --secret given; track-key level left locked "
+                  "(generic unlock only). Supply the 3-byte NVM secret to unlock it.")
         print("\nNOTE: the key to designate must be at the cluster antenna.\n")
         designate(dev, args.rid, armed=args.crypto_validated)
 

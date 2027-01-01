@@ -286,12 +286,25 @@ corrects the earlier note claiming the cluster used different constants; the ini
 and poly are present, just as split immediates + step tables rather than stored
 32-bit words, which a byte-search missed.)
 
-**Higher, TracKey-relevant levels** gate on a stored **`0x55`** (`'U'`) enablement
-byte — `FUN_00079ab4` (selector `0x10`) checks it, mirroring the PCM channel-2
-byte-7 flag. Its key = `FUN_000785f0`, a fixed bit-permutation / two's-complement
-transform over the seed and stored values at `0x4000103c` / `0x40001024` (not the
-LFSR). On a valid key these levels run state resets (`FUN_000132e0`,
-`FUN_00083b44`) and set cluster flags — the grant/designation path.
+**The TracKey level (`0x55`-gated) is a Ford incode/outcode scheme, fully
+recovered.** `FUN_00079ab4` (level selector `0x10`) handles its sendKey; it gates
+on the stored **`0x55`** (`'U'`) byte (mirroring the PCM channel-2 byte-7 flag)
+and on the secrets being programmed (`FUN_00079bf6`). The expected key is
+`FUN_000785f0` applied to a **fixed 3-byte per-cluster secret in NVM** —
+`DAT_4000103c[0]`, `DAT_4000103c[1]`, and the byte at `0x40001024` — and the
+cluster compares the tester's first two key bytes against output bytes [1],[2].
+`FUN_000785f0` is a fixed bit-permutation with three two's-complement negations
+(transcribed in `tools/designate/cluster_seedkey.py`).
+
+Crucially the key does **not** depend on the session seed: the requestSeed side
+(`FUN_00016192` → `FUN_000799e0`) returns an outcode that is `FUN_000785f0` of a
+*different* stored pair (`DAT_40001040` + HW register `0xFFF3C004`), which the key
+check ignores. So the key is a fixed per-cluster value, and unlocking this level
+requires **reading the 3-byte secret from the cluster's NVM** (an EEPROM read/dump)
+— the algorithm is recovered; the secret is a per-car input. On a valid key the
+handler runs state resets (`FUN_000132e0`, `FUN_00083b44`) and sets cluster flags
+— the grant/designation path. (The generic levels still use random seeds +
+`FUN_0001603c`; only this gated level is the fixed-secret incode/outcode.)
 
 ### Cluster RoutineControl (`0x31`) and the PATS key store
 
@@ -312,31 +325,40 @@ the UDS handlers). The 8 RIDs and their handlers:
 | `0xff00` | `FUN_00016b3e` | — |
 | `0xff01` | `FUN_00017472` | — |
 
-**`0x716b`/`0x716c` are the PATS programming routines** (the likely designation
-path): `start` runs a verify in the `0x78xxx/0x79xxx` PATS-crypto region (same
-subsystem as `0x27`) and sets a sequence flag; `requestResults` returns a **6-byte
-seed/challenge** (`FUN_00079416`) — a challenge-response that gates key changes,
-with NRCs `0x24`/`0x21`/`0x33`.
+**`0x716b`/`0x716c` are the PATS key-programming routines** — and, confirmed from
+the disassembly, they are **not a crypto challenge-response**. Their only security
+is the gated-level `0x27` unlock: `FUN_000793c4` (0x716b start) and `FUN_000794a2`
+(0x716c start) both call `FUN_00079be4`, which passes only when the gated-level
+unlock marker is set (state byte `== 0xAA`), else **NRC `0x33`**. `0x716b` enters
+programming (also rejects with `0x13` if 8 keys are already present —
+`FUN_0007a318` counts keys), `0x716c` commits (persists the key count
+`DAT_40001038`). `requestResults` (`FUN_00079416`) returns a **status**, not a
+seed: `[state, key_count, 0,0,0,0]`. So the whole designation is gated by the one
+SecurityAccess unlock already recovered above — there is no second crypto.
 
-The **key store**: key records live in a structure at `DAT_000d5d00` (7 groups of
-`0x40`-byte records: state / key-id / type / flag fields). `FUN_0003554e` is the
-commit sequence; it calls `FUN_00034e1e`, which syncs valid records into the
-active PATS slot tables (`0x400064c8`/`0x400064d8`, and the slot store at
-`0x400053a8`) via the slot writers `FUN_00026508`/`FUN_000265b4`. Marking a key as
-the track key is a field in its `0x40`-byte record, committed by this path.
+The **key store**: programmed keys are counted in an 8-slot NVM table at
+`0x40001048` (type byte per slot in `0x50`–`0x57`); the runtime key records live
+at `DAT_000d5d00` / `0x400053a8` (`FUN_0003554e` → `FUN_00034e1e` sync, slot
+writers `FUN_00026508`/`FUN_000265b4`). A key is learned physically (transponder
+presented at the antenna while in programming mode); the track-vs-ordinary
+distinction is the slot type value.
 
-**Firmware-derived designation command (hypothesis, pending CAN corroboration):**
-extended session (`0x10`) → SecurityAccess `0x27` at the `0x55`-gated level
-(`FUN_000785f0`) → RoutineControl `0x716b`/`0x716c` challenge-response → the key at
-the antenna is typed into its record and committed by `FUN_0003554e`.
+**Firmware-derived designation procedure:** extended session (`0x10`) →
+SecurityAccess `0x27` at the `0x55`-gated level (incode/outcode, needs the NVM
+secret) → RoutineControl `0x716b` start (enter programming) → present/cycle the
+key at the antenna (learned into a slot) → RoutineControl `0x716c` start (commit).
 
-Still open — narrowed; each is best *confirmed* by a CAN capture rather than
-discovered (capture hardware currently unavailable, so proceeding firmware-first):
+Still open:
 
-1. **Exact selection:** which of `0x716b`/`0x716c` (and which `0x27` level) IDS
-   actually drives, and the precise payload bytes.
-2. **The track-key record field** — which value in the `0x40`-byte record marks
-   the track (vs. ordinary) key, and the NVM commit.
+1. **The track-key slot type** — which value in `0x50`–`0x57` marks the track (vs.
+   ordinary) key. Strong candidate `0x55` (the project-wide enablement value), but
+   the `0x40001048` table is NVM-pointer-written (no static write xref), so this is
+   unproven from code alone — confirm by reading a cluster with a designated track
+   key, or from a capture.
+2. **The exact `0x27` subfunction** for the gated level (mapped via the `0x96cb8`
+   table; confirm on the car — the requestSeed that returns `67 3B <3-byte>` and
+   sets the `0x55` state is it) and a live outcode/incode pair to validate
+   `FUN_000785f0`.
 3. **The signal the cluster sends the PCM** once a track key is recognised (what
    flips the PCM's `0x55`-flagged state at runtime).
 

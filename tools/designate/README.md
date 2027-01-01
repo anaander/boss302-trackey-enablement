@@ -9,42 +9,58 @@ irreversible.
 ## Files
 - `obdlink.py` — transport. Initialises the adapter and sends one UDS request /
   reads one response over ISO-TP. Pure plumbing.
+- `cluster_seedkey.py` — the `0x55`-gated (track-key) level key math, transcribed
+  from firmware `FUN_000785f0` (Ford incode/outcode). See "the gated level" below.
 - `trackey_designate.py` — the designation sequence (session → SecurityAccess →
-  RoutineControl challenge), with the irreversible step hard-gated.
+  RoutineControl programming), with the irreversible step hard-gated.
 
 Requires `pyserial` (`pip install pyserial`).
 
 ## The sequence it drives (from `project.md` §8)
 1. **DiagnosticSessionControl** `0x10 03` — extended session.
 2. **SecurityAccess** `0x27`. The generic level (requestSeed `01` / sendKey `02`)
-   is fully runnable — it reuses the Ford 24-bit LFSR in `../pcm_seedkey.py`
-   (init `0xC541A9`, poly `0x109028`). The actual track-key level is `0x55`-gated
-   and uses `FUN_000785f0` — see the hook below.
-3. **RoutineControl** `0x31` on RID `0x716b`/`0x716c` — start, then
-   requestResults returns a **6-byte challenge**; the cluster expects a matching
-   response to permit the key change.
-4. The key at the antenna is typed into its record and committed
-   (`FUN_0003554e`). **The physical key must be present at the cluster antenna.**
+   reuses the Ford 24-bit LFSR in `../pcm_seedkey.py` (init `0xC541A9`, poly
+   `0x109028`). The track-key level is `0x55`-gated and is a Ford **incode/outcode**
+   scheme (see below): its key comes from a stored per-cluster secret, not the
+   seed. Pass that secret with `--secret`.
+3. **RoutineControl** `0x31` on RID `0x716b`/`0x716c` — **not** a challenge-
+   response: a key-programming state machine gated by the unlock (NRC `0x33` if
+   not unlocked). `0x716b` start enters programming, `0x716c` start commits;
+   requestResults is a status read `[state, key_count, …]`.
+4. The key at the antenna is learned into a slot and committed. **The physical key
+   must be present at the cluster antenna.**
 
 ## What runs today vs. what is stubbed
 | Piece | State |
 |-------|-------|
 | Transport, session, generic `0x27` unlock, reading the challenge | **runnable** |
-| `gated_level_key()` — `0x55`-gated level key (`FUN_000785f0`) | **hook, raises** |
-| `answer_pats_challenge()` — response to the `0x716b/c` 6-byte seed | **hook, raises** |
-| The designation write | **hard-gated** behind `--crypto-validated` |
+| `gated_level_key()` — `0x55`-gated level key (`FUN_000785f0`) | **recovered** — needs the 3-byte NVM secret (`--secret`) |
+| `0x716b/0x716c` PATS routines | **recovered** — a programming state machine gated by the unlock; **no challenge crypto** |
+| The programming writes | **hard-gated** behind `--crypto-validated` |
 
-By default the tool establishes the session, unlocks the generic level, reads the
-challenge, and **prints the designation request it would send without sending
-it**. That is the safe, useful default until a capture confirms the two hooks.
+## The gated (track-key) level — incode/outcode
+The track-key SecurityAccess level is Ford incode/outcode, **not** a seed→key the
+tester computes on the fly. The cluster holds a fixed 3-byte secret in NVM
+(`0x4000103c[0]`, `0x4000103c[1]`, byte@`0x40001024`); the expected key is a fixed
+transform of *that secret* (recovered in `cluster_seedkey.py`) and the returned
+"seed"/outcode does not feed the key check. So to unlock it you must first **read
+the 3-byte secret from the cluster** (an NVM/EEPROM read or dump) and pass it with
+`--secret AABBCC`. The algorithm is done; the per-car secret is an input you
+obtain.
+
+By default (no `--secret`, write disarmed) the tool establishes the session,
+unlocks the generic level, and **prints the steps it would take without sending
+the programming writes**.
 
 ## Running it
 ```
-python3 trackey_designate.py --port /dev/tty.usbserial-XXXX --debug
+python3 trackey_designate.py --port /dev/tty.usbserial-XXXX --debug \
+    [--secret AABBCC]
 ```
 Options: `--tx`/`--rx` (default `0x720`/`0x728`), `--rid` (`0x716b` or `0x716c`),
-`--crypto-validated` (arms the write — only after the hooks are filled and
-confirmed against a capture).
+`--secret` (3-byte cluster NVM secret, to unlock the track-key level),
+`--crypto-validated` (arms the programming writes — only after you have the NVM
+secret, confirmed the gated key against a live pair, and understand the procedure).
 
 ## Hardware / bus caveats — read first
 - **Confirm the bus.** The Boss is S197 (pre-central-gateway), so HS-CAN modules
@@ -57,12 +73,13 @@ confirmed against a capture).
   `obdlink.py`'s parser if replies look off.
 
 ## Closing the gaps (the honest TODO)
-To turn this from a framework into a working tool, in order:
-1. **Transcribe `FUN_000785f0`** (gated-level key) and **the `0x716b/c` challenge
-   crypto** from the disassembly, filling the two hooks.
-2. **Validate both against a real CAN capture** of an IDS designation — feed the
-   captured seed/challenge through the hooks and confirm the bytes match. This is
-   the same capture that resolves which RID + `0x27` level IDS actually uses.
-3. Only then run with `--crypto-validated`. A wrong PATS/immobiliser write can
-   immobilise the car (`project.md` §7) — never arm the write on an unvalidated
-   transcription.
+The crypto is fully recovered. What remains is per-car input and confirmation:
+1. **Read the 3-byte cluster NVM secret** (`0x4000103c[0]`,`[1]`, byte@`0x40001024`)
+   — an EEPROM read/dump — and pass it with `--secret`.
+2. **Confirm the gated key against one live outcode/incode pair** (and the exact
+   `0x27` subfunction) — a single captured SecurityAccess exchange does this.
+3. **Confirm the track-key slot type** (which `0x50`–`0x57` value; candidate
+   `0x55`) by reading a cluster that already has a designated track key.
+4. Only then run with `--crypto-validated`. Entering PATS programming can
+   reset/relearn the key set, and a wrong PATS/immobiliser write can immobilise
+   the car (`project.md` §7) — never arm the writes on an unvalidated procedure.
