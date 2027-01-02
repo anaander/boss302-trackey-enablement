@@ -52,11 +52,17 @@ binaries and is not needed here.
   `[state, key_count,…]`. Keys counted in NVM table `0x40001048` (type `0x50–0x57`).
 - **Unverified designation hypothesis:** session `0x10` → `0x27` gated unlock (with NVM secret)
   → `0x716b` enter programming → present/cycle key at antenna → `0x716c` commit.
-- **Read-only path to the open items:** cluster supports `0x23` ReadMemoryByAddress
-  (ALFID `0x24`; whitelist `FUN_00027710` covers `0x40001008–0x400010e7`); `0x3D`
-  write is unsupported. `read_ipc.py` reads the secret, key count and slot types —
-  recovering the NVM secret and (from a cluster with a track key) the track-key
-  slot type, without IDS or a capture.
+- **Generic `0x27` unlock VALIDATED live (2027-01-01)** — three fresh seeds each
+  accepted (`67 04`); `cluster_seedkey.generic_level_key` is correct. See project.md §8.
+- **Read-only path — partially blocked.** Cluster handler `FUN_000275d0` does `0x23`
+  ReadMemoryByAddress (firmware doc: ALFID `0x24`; whitelist `FUN_00027710` covers
+  `0x40001008–0x400010e7`); `0x3D` write unsupported. But **live, `0x23` is refused
+  NRC `0x31` at default/extended/post-unlock and for every address** — security
+  state is irrelevant, so it is not a security gate. Leading hypothesis: the cluster
+  needs ALFID `0x24` (8-byte request, ISO-TP multi-frame TX) and rejects our
+  single-frame ALFID `0x14`. Next: re-read `FUN_000275d0` ALFID/gate order offline +
+  implement multi-frame TX (STN `STPX`). `read_ipc.py` is otherwise ready to recover
+  the secret, key count and slot types once a read goes through.
 
 **Open questions**
 1. Track-key slot type value in `0x50–0x57` (candidate `0x55`; `0x40001048` is

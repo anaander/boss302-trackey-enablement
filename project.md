@@ -373,16 +373,28 @@ Open questions require independent evidence.
 
 ### Cluster memory observations
 
-The cluster supports **`0x23` ReadMemoryByAddress** (ALFID `0x24` = 4-byte addr +
-2-byte len; handler `FUN_000275d0`) and **`0x22` ReadDataByIdentifier**; it does
-**not** support `0x3D` WriteMemoryByAddress. The `0x23` address whitelist
-(`FUN_00027710`, table at `0xd3e90`) includes `0x40001008`–`0x400010e7`, the whole
-PATS state block — so the secret (`0x4000103c`+`0x40001024`), the gate pair
-(`0x40001040`), the key count (`0x40001038`) and the 8-slot key table
-(`0x40001048`) are all **directly readable**. Reads are gated by a general
-session/security level (not the track-key one), reachable with an extended session
-+ the generic `0x27` unlock. So reading the secret does not require already
-knowing it — the read-only tool recovers it.
+The cluster handler `FUN_000275d0` parses **`0x23` ReadMemoryByAddress** with
+ALFID `0x24` (4-byte addr + 2-byte len); it does **not** support `0x3D`
+WriteMemoryByAddress. The `0x23` address whitelist (`FUN_00027710`, table at
+`0xd3e90`) includes `0x40001008`–`0x400010e7`, the whole PATS state block — the
+secret (`0x4000103c`+`0x40001024`), the gate pair (`0x40001040`), the key count
+(`0x40001038`) and the 8-slot key table (`0x40001048`).
+
+**Live status (2027-01-01):** the generic `0x27` unlock is **validated on-car**
+(three fresh random seeds each accepted with positive `67 04`). But `0x23` is
+**still refused with NRC `0x31`** at
+default, extended, *and* after the generic unlock, and for a low address
+(`0x00000000`) as well as the PATS block — i.e. the security state makes no
+difference. So the earlier claim that reads are reachable with "extended +
+generic unlock" is **disproven**. Because NRC `0x31` is invariant across security
+states and hits every address, the leading hypothesis is that the cluster
+rejects our single-frame **ALFID `0x14`** (per ISO-14229, an unsupported ALFID
+on `0x23` returns `0x31`) and requires **ALFID `0x24`** — an 8-byte request that
+needs an ISO-TP multi-frame transmit the OBDLink EX has not yet done (it returned
+`?`). **Next (offline + bench):** (1) re-read `FUN_000275d0`'s ALFID handling and
+the order of its range/session/security checks to confirm which ALFID it accepts
+and whether any gate other than address range applies; (2) implement ISO-TP
+multi-frame TX (STN `STPX`, or FF→FC→CF) so the 8-byte `0x24` request can be sent.
 
 ### Designation framework (`tools/designate/`)
 

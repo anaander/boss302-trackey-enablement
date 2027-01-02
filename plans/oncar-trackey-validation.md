@@ -7,17 +7,22 @@ Approved by the operator via the /plan approval question on 2027-01-01
 (worktree sessions declined; `plan-worktree.enabled=false`). Planning-only: this
 approval does not start execution, which is hardware-gated.
 Current: p1 in progress, paused for AM resume. Hardware up (OBDLink EX on
-`/dev/cu.usbserial-*`, cluster live). Transport fixed (ISO-TP reassembly; reads
-use ALFID 0x14). The generic read-unlock was the blocker: two live key attempts
-were rejected (NRC 0x35) until the handler was traced — subfunction 0x03/0x04 =
-selector 4 = `FUN_00083d52`, const5 index 1 (`df3a1469c2`), NOT the selector-2
-`FUN_0001603c`/index-0 constant first tried. Fix is wired into
-`cluster_seedkey.generic_level_key` and cross-checked offline over 200+ seeds.
-Remaining for p1: ONE live unlock attempt (seed changes per request; send one
-key, stop on rejection) then the PATS readback.
+`/dev/cu.usbserial-*`, cluster live). Transport fixed (ISO-TP reassembly).
+GENERIC `0x27` UNLOCK VALIDATED LIVE (2027-01-01): three fresh seeds each
+accepted (`67 04`). The fix was the handler identity —
+subfunction 0x03/0x04 = selector 4 = `FUN_00083d52`, const5 index 1
+(`df3a1469c2`), not the selector-2 `FUN_0001603c`/index-0 constant first tried.
+NEW BLOCKER for the readback: `0x23` ReadMemoryByAddress is refused NRC 0x31 at
+default/extended/post-unlock and for every address (incl. 0x00000000) — security
+state is irrelevant, so not a security gate. Leading hypothesis: cluster needs
+ALFID 0x24 (8-byte req, ISO-TP multi-frame TX) and rejects our single-frame
+ALFID 0x14 (ISO-14229: unsupported ALFID → 0x31). read_ipc.py currently sends
+ALFID 0x14.
 Read: `plans/oncar-trackey-validation-p1.md`
-Next: resume with `/plan oncar-trackey-validation`; have the operator switch the
-ignition on, run `read_ipc.py` for the generic unlock + PATS readback
+Next (offline, then bench): (1) re-read `FUN_000275d0` ALFID parsing + the order
+of its range/session/security checks; (2) implement ISO-TP multi-frame TX in
+obdlink.py (STN `STPX`, or FF→FC→CF) so the 8-byte ALFID-0x24 request can be
+sent; (3) retry read_ipc.py readback on the car.
 Blockers: hardware access — OBDLink EX adapter and the owner's S197 cluster on a
 powered bench/vehicle; Phase 1 additionally needs a cluster that already has a
 designated track key to confirm the slot type. No phase can run until the adapter
